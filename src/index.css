@@ -1,0 +1,450 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Playfair Display", Georgia, serif;
+  --font-sans: "Outfit", system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    color: #4a2535;
+    background-color: #fff9fb;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background:
+      radial-gradient(circle at 12% 12%, rgba(255, 214, 230, 0.55) 0%, transparent 42%),
+      radial-gradient(circle at 88% 18%, rgba(253, 226, 216, 0.5) 0%, transparent 38%),
+      radial-gradient(circle at 50% 88%, rgba(252, 215, 231, 0.45) 0%, transparent 48%),
+      linear-gradient(155deg, #fffafb 0%, #fff1f6 52%, #fff8fa 100%);
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* Love letter stationery card & lines */
+.letter-paper {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 249, 252, 0.98) 100%);
+  background-image:
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0px,
+      transparent 33px,
+      rgba(229, 168, 193, 0.18) 34px
+    );
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 260ms ease,
+    border-color 260ms ease;
+}
+
+.letter-paper:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 24px 55px rgba(184, 72, 117, 0.14);
+  border-color: rgba(217, 118, 155, 0.55);
+}
+
+/* Stylish polaroid card hover */
+.polaroid-card {
+  transition:
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 280ms ease;
+}
+
+.polaroid-card:hover {
+  transform: translateY(-6px) rotate(0deg) scale(1.02) !important;
+  box-shadow: 0 22px 45px rgba(173, 72, 112, 0.2);
+}
+
+/* Ambient & Fullscreen Welcome Animations */
+@keyframes beat {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.12); }
+}
+
+@keyframes stickerDrift {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(-10deg) scale(0.96); }
+  25% { transform: translate3d(12px, -20px, 0) rotate(10deg) scale(1.06); }
+  55% { transform: translate3d(-8px, -34px, 0) rotate(-6deg) scale(1); }
+  80% { transform: translate3d(10px, -12px, 0) rotate(8deg) scale(1.04); }
+}
+
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes welcomeZoom {
+  0% {
+    opacity: 0;
+    transform: scale(0.84) translateY(24px);
+    letter-spacing: 0.08em;
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.03) translateY(-4px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+    letter-spacing: -0.01em;
+  }
+}
+
+@keyframes welcomeRise {
+  0% {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes floatCelebration {
+  0%, 100% {
+    transform: translateY(0px) scale(1) rotate(-4deg);
+  }
+  50% {
+    transform: translateY(-18px) scale(1.08) rotate(5deg);
+  }
+}
+
+@keyframes spinSlow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes floatPetal {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.6) rotate(0deg);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-80px) scale(1.15) rotate(24deg);
+  }
+}
+
+/* Bubu & Dudu Moving Couple & Mood Animations */
+@keyframes roamAcross {
+  0% {
+    transform: translateX(-10vw);
+  }
+  48% {
+    transform: translateX(calc(100vw - 150px));
+  }
+  50% {
+    transform: translateX(calc(100vw - 150px));
+  }
+  98% {
+    transform: translateX(-10vw);
+  }
+  100% {
+    transform: translateX(-10vw);
+  }
+}
+
+@keyframes roamFlip {
+  0%, 48.5% {
+    transform: scaleX(1);
+  }
+  50%, 98.5% {
+    transform: scaleX(-1);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes bearWaddle {
+  0%, 100% {
+    transform: translateY(0px) rotate(-3deg);
+  }
+  25% {
+    transform: translateY(-6px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(0px) rotate(3deg);
+  }
+  75% {
+    transform: translateY(-6px) rotate(0deg);
+  }
+}
+
+@keyframes pawWave {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-22deg);
+  }
+}
+
+@keyframes bearBlink {
+  0%, 92%, 100% {
+    transform: scaleY(1);
+  }
+  96% {
+    transform: scaleY(0.1);
+  }
+}
+
+@keyframes bubuHop {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  40% {
+    transform: translateY(-9px) scale(1.03, 0.98);
+  }
+  70% {
+    transform: translateY(0) scale(0.98, 1.02);
+  }
+}
+
+@keyframes bearHappyDance {
+  0%, 100% {
+    transform: translateY(0) rotate(-4deg) scale(1);
+  }
+  30% {
+    transform: translateY(-14px) rotate(4deg) scale(1.06);
+  }
+  60% {
+    transform: translateY(-2px) rotate(-3deg) scale(0.98, 1.03);
+  }
+  80% {
+    transform: translateY(-10px) rotate(3deg) scale(1.04);
+  }
+}
+
+@keyframes bearAngryShake {
+  0%, 100% {
+    transform: translateX(0) rotate(0deg) scale(1);
+  }
+  20% {
+    transform: translateX(-5px) rotate(-5deg) scale(1.03);
+  }
+  40% {
+    transform: translateX(5px) rotate(5deg) scale(1.03);
+  }
+  60% {
+    transform: translateX(-4px) rotate(-4deg) scale(1.02);
+  }
+  80% {
+    transform: translateX(4px) rotate(4deg) scale(1.02);
+  }
+}
+
+@keyframes angerPulse {
+  0%, 100% {
+    transform: scale(0.9) rotate(-8deg);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.22) rotate(8deg);
+    opacity: 1;
+  }
+}
+
+@keyframes heartBubble {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.6);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-8px) scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-30px) scale(0.9);
+  }
+}
+
+@keyframes glideSideA {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0) rotate(-3deg);
+  }
+  50% {
+    transform: translate3d(24px, -18px, 0) rotate(4deg);
+  }
+}
+
+@keyframes glideSideB {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0) rotate(3deg);
+  }
+  50% {
+    transform: translate3d(-24px, -16px, 0) rotate(-4deg);
+  }
+}
+
+@keyframes starFall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10vh, 0) rotate(0deg) scale(0.7);
+  }
+  12% {
+    opacity: 1;
+    transform: translate3d(var(--sway, 14px), 12vh, 0) rotate(65deg) scale(1.1);
+  }
+  60% {
+    opacity: 1;
+    transform: translate3d(calc(var(--sway, 14px) * -0.8), 64vh, 0) rotate(220deg) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--sway, 14px), 108vh, 0) rotate(360deg) scale(0.75);
+  }
+}
+
+.animate-beat {
+  animation: beat 1.4s ease-in-out infinite;
+}
+
+.animate-sticker {
+  animation: stickerDrift var(--duration, 6s) ease-in-out infinite;
+  animation-delay: var(--delay, 0s);
+}
+
+.animate-pop-in {
+  animation: popIn 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-page-enter {
+  animation: pageEnter 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-welcome-zoom {
+  animation: welcomeZoom 950ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-welcome-rise {
+  animation: welcomeRise 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-celebration-float {
+  animation: floatCelebration var(--dur, 4.5s) ease-in-out infinite;
+  animation-delay: var(--del, 0s);
+}
+
+.animate-spin-slow {
+  animation: spinSlow 7s linear infinite;
+}
+
+.animate-petal {
+  animation: floatPetal 1.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-roam-across {
+  animation: roamAcross 22s linear infinite;
+}
+
+.animate-roam-flip {
+  animation: roamFlip 22s linear infinite;
+}
+
+.animate-bear-waddle {
+  animation: bearWaddle 0.72s ease-in-out infinite;
+}
+
+.animate-paw-wave {
+  transform-box: fill-box;
+  transform-origin: 80% 50%;
+  animation: pawWave 0.8s ease-in-out infinite;
+}
+
+.animate-bear-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: bearBlink 4.2s ease-in-out infinite;
+}
+
+.animate-bubu-hop {
+  animation: bubuHop 1.5s ease-in-out infinite;
+}
+
+.animate-bear-happy {
+  animation: bearHappyDance 0.85s ease-in-out infinite;
+}
+
+.animate-bear-angry {
+  animation: bearAngryShake 0.45s ease-in-out infinite;
+}
+
+.animate-anger-pulse {
+  animation: angerPulse 0.6s ease-in-out infinite;
+}
+
+.animate-heart-bubble {
+  animation: heartBubble 2.2s ease-out infinite;
+}
+
+.animate-glide-a {
+  animation: glideSideA 5.5s ease-in-out infinite;
+}
+
+.animate-glide-b {
+  animation: glideSideB 6s ease-in-out infinite;
+}
+
+.animate-star-fall {
+  animation: starFall var(--dur, 1.9s) cubic-bezier(0.25, 0.46, 0.45, 0.94) var(--del, 0ms) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-beat,
+  .animate-sticker,
+  .animate-pop-in,
+  .animate-page-enter,
+  .animate-welcome-zoom,
+  .animate-welcome-rise,
+  .animate-celebration-float,
+  .animate-spin-slow,
+  .animate-petal,
+  .animate-roam-across,
+  .animate-roam-flip,
+  .animate-bear-waddle,
+  .animate-paw-wave,
+  .animate-bear-blink,
+  .animate-bubu-hop,
+  .animate-bear-happy,
+  .animate-bear-angry,
+  .animate-anger-pulse,
+  .animate-heart-bubble,
+  .animate-glide-a,
+  .animate-glide-b,
+  .animate-star-fall {
+    animation: none !important;
+  }
+
+  .letter-paper,
+  .polaroid-card {
+    transition: none !important;
+  }
+}
