@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {ArrowLeft, ArrowRight, Home, Lock} from 'lucide-react';
 import {BreakBricksGame} from './components/BreakBricksGame';
+import {BubbleGame} from './components/BubbleGame';
 import {MovingBubuDuduLayer} from './components/BubuDudu';
 import {FallingStars} from './components/FallingStars';
 import {FloatingStickers} from './components/FloatingStickers';
@@ -9,7 +10,10 @@ import {LockScreen} from './components/LockScreen';
 import {LoveLetterSection} from './components/LoveLetterSection';
 import {MelodyPlayer} from './components/MelodyPlayer';
 import {MemoriesGallery} from './components/MemoriesGallery';
+import {PianoGame} from './components/PianoGame';
+import {PuzzleGame} from './components/PuzzleGame';
 import {SecretGiftSection} from './components/ReasonsAndGift';
+import {SagaGame} from './components/SagaGame';
 import {
   FingerprintSection,
   QuestionSection,
@@ -34,6 +38,9 @@ const PAGE_ORDER: Array<{id: GiftPageId; label: string}> = [
 export default function App() {
   const [stage, setStage] = useState<AppStage>('locked');
   const [activePage, setActivePage] = useState<GiftPageId>('welcome');
+  const [activeGame, setActiveGame] = useState<
+    'bricks' | 'puzzle' | 'bubble' | 'piano' | 'saga'
+  >('bricks');
   const [answers, setAnswers] = useState<Record<number, 'Yes' | 'No'>>({});
   const [starBurstKey, setStarBurstKey] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
@@ -401,7 +408,77 @@ export default function App() {
 
               {activePage === 'game' ? (
                 <div key="page-game" className="animate-page-enter">
-                  <BreakBricksGame />
+                  <div className="mb-4 flex items-center justify-center sm:justify-start">
+                    <div className="inline-flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-[#f2c8d8] bg-white p-1.5 shadow-sm">
+                      <button
+                        type="button"
+                        onClick={() => setActiveGame('bricks')}
+                        className={`cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                          activeGame === 'bricks'
+                            ? 'bg-gradient-to-r from-[#df5382] to-[#c93b6b] text-white shadow-sm'
+                            : 'text-[#7d3655] hover:text-[#b8295c]'
+                        }`}
+                      >
+                        Break Bricks 🧱
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveGame('puzzle')}
+                        className={`cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                          activeGame === 'puzzle'
+                            ? 'bg-gradient-to-r from-[#df5382] to-[#c93b6b] text-white shadow-sm'
+                            : 'text-[#7d3655] hover:text-[#b8295c]'
+                        }`}
+                      >
+                        Puzzle Game 🧩
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveGame('bubble')}
+                        className={`cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                          activeGame === 'bubble'
+                            ? 'bg-gradient-to-r from-[#df5382] to-[#c93b6b] text-white shadow-sm'
+                            : 'text-[#7d3655] hover:text-[#b8295c]'
+                        }`}
+                      >
+                        Bubble Shooter 🫧
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveGame('piano')}
+                        className={`cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                          activeGame === 'piano'
+                            ? 'bg-gradient-to-r from-[#df5382] to-[#c93b6b] text-white shadow-sm'
+                            : 'text-[#7d3655] hover:text-[#b8295c]'
+                        }`}
+                      >
+                        Piano Game 🎹
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveGame('saga')}
+                        className={`cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                          activeGame === 'saga'
+                            ? 'bg-gradient-to-r from-[#df5382] to-[#c93b6b] text-white shadow-sm'
+                            : 'text-[#7d3655] hover:text-[#b8295c]'
+                        }`}
+                      >
+                        Candy Crush Saga 🍬
+                      </button>
+                    </div>
+                  </div>
+
+                  {activeGame === 'bricks' ? (
+                    <BreakBricksGame />
+                  ) : activeGame === 'puzzle' ? (
+                    <PuzzleGame />
+                  ) : activeGame === 'bubble' ? (
+                    <BubbleGame />
+                  ) : activeGame === 'piano' ? (
+                    <PianoGame />
+                  ) : (
+                    <SagaGame />
+                  )}
                 </div>
               ) : null}
 
