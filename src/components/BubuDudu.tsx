@@ -1,3 +1,10 @@
+import {useState} from 'react';
+import bubuDuduAngryImg from '../assets/images/bubu_dudu_angry_1797535594723.jpg';
+import bubuDuduHappyImg from '../assets/images/bubu_dudu_happy_1797535593861.jpg';
+import bubuDuduNeutralImg from '../assets/images/bubu_dudu_neutral_1797535594033.jpg';
+import bubuPlushSoloImg from '../assets/images/bubu_plush_solo_1797535594215.jpg';
+import duduPlushSoloImg from '../assets/images/dudu_plush_solo_1797535594954.jpg';
+
 export type BearMood = 'neutral' | 'happy' | 'angry';
 
 interface BearProps {
@@ -348,7 +355,16 @@ export function BubuDuduDuo({
   mood = 'neutral',
   className = '',
 }: BubuDuduDuoProps) {
-  const bearSize =
+  const [imgFailed, setImgFailed] = useState(false);
+
+  const frameSize =
+    size === 'lg'
+      ? 'h-44 w-44 sm:h-52 sm:w-52 rounded-[34px]'
+      : size === 'sm'
+        ? 'h-22 w-22 sm:h-24 sm:w-24 rounded-[22px]'
+        : 'h-34 w-34 sm:h-40 sm:w-40 rounded-[30px]';
+
+  const fallbackBearSize =
     size === 'lg'
       ? 'h-24 w-24 sm:h-28 sm:w-28'
       : size === 'sm'
@@ -362,94 +378,213 @@ export function BubuDuduDuo({
         ? 'animate-bear-happy'
         : 'animate-bubu-hop';
 
+  const currentImg =
+    mood === 'angry'
+      ? bubuDuduAngryImg
+      : mood === 'happy'
+        ? bubuDuduHappyImg
+        : bubuDuduNeutralImg;
+
+  const altText =
+    mood === 'angry'
+      ? 'Realistic fluffy plush Bubu and Dudu pouting together cutely'
+      : mood === 'happy'
+        ? 'Realistic fluffy plush Bubu and Dudu hugging happily with smiling eyes'
+        : 'Realistic fluffy plush Bubu and Dudu holding a soft pink velvet heart together';
+
   return (
     <div
-      className={`relative inline-flex items-end justify-center gap-1 select-none ${className}`}
-      aria-hidden="true"
+      className={`relative inline-flex items-center justify-center select-none ${className}`}
     >
       {mood === 'angry' ? (
-        <span className="animate-anger-pulse absolute -top-3 left-3 text-lg">💢</span>
-      ) : mood === 'happy' ? (
-        <span className="animate-heart-bubble absolute -top-3 left-4 text-base">✨</span>
-      ) : null}
-
-      <div className={bodyAnim}>
-        <BubuSvg className={bearSize} holdingHeart mood={mood} />
-      </div>
-
-      {mood === 'angry' ? (
-        <span className="animate-anger-pulse mb-9 text-lg">💢</span>
-      ) : mood === 'happy' ? (
-        <span className="animate-heart-bubble mb-9 text-xl drop-shadow-sm">💞</span>
-      ) : (
-        <span className="animate-heart-bubble mb-8 text-lg drop-shadow-sm">💗</span>
-      )}
-
-      <div
-        className={bodyAnim}
-        style={mood === 'angry' ? {animationDelay: '0.12s'} : {animationDelay: '0.32s'}}
-      >
-        <DuduSvg className={bearSize} holdingHeart mood={mood} />
-      </div>
-
-      {mood === 'angry' ? (
         <span
-          className="animate-anger-pulse absolute -top-3 right-3 text-lg"
-          style={{animationDelay: '0.2s'}}
+          className="animate-anger-pulse pointer-events-none absolute -top-3 left-2 z-20 text-lg drop-shadow-sm"
+          aria-hidden="true"
         >
           💢
         </span>
       ) : mood === 'happy' ? (
         <span
-          className="animate-heart-bubble absolute -top-3 right-4 text-base"
-          style={{animationDelay: '0.35s'}}
+          className="animate-heart-bubble pointer-events-none absolute -top-3 left-2 z-20 text-lg drop-shadow-sm"
+          aria-hidden="true"
+        >
+          ✨
+        </span>
+      ) : (
+        <span
+          className="animate-heart-bubble pointer-events-none absolute -top-3 left-4 z-20 text-base drop-shadow-sm"
+          aria-hidden="true"
         >
           💗
         </span>
-      ) : null}
+      )}
+
+      {!imgFailed ? (
+        <div
+          className={`relative overflow-hidden border-[3px] border-white/95 bg-gradient-to-br from-[#fff3f8] via-[#ffe6ef] to-[#f4e8ff] shadow-[0_16px_38px_rgba(184,72,117,0.24)] ring-1 ring-[#f2c4da] ${frameSize} ${bodyAnim}`}
+        >
+          <img
+            src={currentImg}
+            alt={altText}
+            referrerPolicy="no-referrer"
+            draggable={false}
+            onError={() => setImgFailed(true)}
+            className="h-full w-full object-cover object-center transition-transform duration-300"
+          />
+          <div
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#ffd7e7]/20 via-transparent to-white/15"
+            aria-hidden="true"
+          />
+        </div>
+      ) : (
+        <div className="inline-flex items-end justify-center gap-1" aria-hidden="true">
+          <div className={bodyAnim}>
+            <BubuSvg className={fallbackBearSize} holdingHeart mood={mood} />
+          </div>
+          {mood === 'angry' ? (
+            <span className="animate-anger-pulse mb-9 text-lg">💢</span>
+          ) : mood === 'happy' ? (
+            <span className="animate-heart-bubble mb-9 text-xl drop-shadow-sm">💞</span>
+          ) : (
+            <span className="animate-heart-bubble mb-8 text-lg drop-shadow-sm">💗</span>
+          )}
+          <div
+            className={bodyAnim}
+            style={mood === 'angry' ? {animationDelay: '0.12s'} : {animationDelay: '0.32s'}}
+          >
+            <DuduSvg className={fallbackBearSize} holdingHeart mood={mood} />
+          </div>
+        </div>
+      )}
+
+      {mood === 'angry' ? (
+        <span
+          className="animate-anger-pulse pointer-events-none absolute -top-3 right-2 z-20 text-lg drop-shadow-sm"
+          style={{animationDelay: '0.2s'}}
+          aria-hidden="true"
+        >
+          💢
+        </span>
+      ) : mood === 'happy' ? (
+        <>
+          <span
+            className="animate-heart-bubble pointer-events-none absolute -top-3 right-2 z-20 text-lg drop-shadow-sm"
+            style={{animationDelay: '0.25s'}}
+            aria-hidden="true"
+          >
+            💞
+          </span>
+          <span
+            className="animate-heart-bubble pointer-events-none absolute -right-2 bottom-2 z-20 text-base drop-shadow-sm"
+            style={{animationDelay: '0.5s'}}
+            aria-hidden="true"
+          >
+            💗
+          </span>
+        </>
+      ) : (
+        <span
+          className="animate-heart-bubble pointer-events-none absolute -top-2 right-3 z-20 text-sm drop-shadow-sm"
+          style={{animationDelay: '0.8s'}}
+          aria-hidden="true"
+        >
+          💕
+        </span>
+      )}
     </div>
   );
 }
 
 export function MovingBubuDuduLayer() {
+  const [bubuImgErr, setBubuImgErr] = useState(false);
+  const [duduImgErr, setDuduImgErr] = useState(false);
+
   return (
     <div
       className="pointer-events-none fixed inset-0 z-20 overflow-hidden select-none"
       aria-hidden="true"
     >
-      {/* Floating Gliding Bubu on the Left Side */}
-      <div className="animate-glide-a absolute top-[22%] left-2 hidden opacity-90 drop-shadow-[0_10px_18px_rgba(184,72,117,0.18)] lg:block">
+      {/* Floating Realistic Plush Bubu on the Left Side */}
+      <div className="animate-glide-a absolute top-[22%] left-2 hidden opacity-95 drop-shadow-[0_12px_20px_rgba(184,72,117,0.22)] lg:block">
         <div className="relative">
-          <span className="animate-heart-bubble absolute -top-3 right-1 text-sm">💕</span>
-          <BubuSvg className="h-16 w-16" holdingHeart />
+          <span className="animate-heart-bubble absolute -top-3 right-0 z-10 text-sm">💕</span>
+          {!bubuImgErr ? (
+            <div className="h-16 w-16 overflow-hidden rounded-full border-2 border-white/95 bg-[#fff5f9] shadow-md ring-1 ring-[#f2c4da]">
+              <img
+                src={bubuPlushSoloImg}
+                alt=""
+                referrerPolicy="no-referrer"
+                onError={() => setBubuImgErr(true)}
+                className="h-full w-full object-cover"
+              />
+            </div>
+          ) : (
+            <BubuSvg className="h-16 w-16" holdingHeart />
+          )}
         </div>
       </div>
 
-      {/* Floating Gliding Dudu on the Right Side */}
-      <div className="animate-glide-b absolute top-[28%] right-2 hidden opacity-90 drop-shadow-[0_10px_18px_rgba(184,72,117,0.18)] lg:block">
+      {/* Floating Realistic Plush Dudu on the Right Side */}
+      <div className="animate-glide-b absolute top-[28%] right-2 hidden opacity-95 drop-shadow-[0_12px_20px_rgba(184,72,117,0.22)] lg:block">
         <div className="relative">
           <span
-            className="animate-heart-bubble absolute -top-3 left-1 text-sm"
+            className="animate-heart-bubble absolute -top-3 left-0 z-10 text-sm"
             style={{animationDelay: '0.9s'}}
           >
             💗
           </span>
-          <DuduSvg className="h-16 w-16" holdingHeart />
+          {!duduImgErr ? (
+            <div className="h-16 w-16 overflow-hidden rounded-full border-2 border-white/95 bg-[#fff5f9] shadow-md ring-1 ring-[#f2c4da]">
+              <img
+                src={duduPlushSoloImg}
+                alt=""
+                referrerPolicy="no-referrer"
+                onError={() => setDuduImgErr(true)}
+                className="h-full w-full object-cover"
+              />
+            </div>
+          ) : (
+            <DuduSvg className="h-16 w-16" holdingHeart />
+          )}
         </div>
       </div>
 
-      {/* Roaming Bubu & Dudu Couple Walking Back & Forth Across the Bottom */}
+      {/* Roaming Realistic Plush Bubu & Dudu Couple Walking Back & Forth Across the Bottom */}
       <div className="animate-roam-across fixed bottom-1.5 left-0 z-40 will-change-transform">
-        <div className="animate-roam-flip flex items-end gap-0.5 drop-shadow-[0_8px_16px_rgba(130,52,82,0.2)]">
+        <div className="animate-roam-flip flex items-end gap-1 drop-shadow-[0_8px_16px_rgba(130,52,82,0.22)]">
           <div className="animate-bear-waddle">
-            <BubuSvg className="h-14 w-14 sm:h-16 sm:w-16" holdingHeart />
+            {!bubuImgErr ? (
+              <div className="h-14 w-14 overflow-hidden rounded-full border-2 border-white/95 bg-[#fff5f9] shadow-md ring-1 ring-[#f2c4da] sm:h-15 sm:w-15">
+                <img
+                  src={bubuPlushSoloImg}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  onError={() => setBubuImgErr(true)}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            ) : (
+              <BubuSvg className="h-14 w-14 sm:h-16 sm:w-16" holdingHeart />
+            )}
           </div>
           <span className="animate-heart-bubble mb-6 text-sm">💗</span>
           <div
             className="animate-bear-waddle"
             style={{animationDelay: '0.18s'}}
           >
-            <DuduSvg className="h-14 w-14 sm:h-16 sm:w-16" holdingHeart />
+            {!duduImgErr ? (
+              <div className="h-14 w-14 overflow-hidden rounded-full border-2 border-white/95 bg-[#fff5f9] shadow-md ring-1 ring-[#f2c4da] sm:h-15 sm:w-15">
+                <img
+                  src={duduPlushSoloImg}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  onError={() => setDuduImgErr(true)}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            ) : (
+              <DuduSvg className="h-14 w-14 sm:h-16 sm:w-16" holdingHeart />
+            )}
           </div>
         </div>
       </div>

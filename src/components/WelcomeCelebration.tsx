@@ -1,8 +1,11 @@
 import type {CSSProperties} from 'react';
-import {ArrowLeft, ArrowRight, Sparkles} from 'lucide-react';
+import {ArrowLeft, ArrowRight, Music2, Pause, Play, Sparkles} from 'lucide-react';
 import {BubuDuduDuo} from './BubuDudu';
 
 interface WelcomeCelebrationProps {
+  isMusicPlaying: boolean;
+  musicLabel: string;
+  onToggleMusic: () => void;
   onContinue: () => void;
   onBack: () => void;
 }
@@ -19,6 +22,9 @@ const CELEBRATION_EMOJIS = [
 ];
 
 export function WelcomeCelebration({
+  isMusicPlaying,
+  musicLabel,
+  onToggleMusic,
   onContinue,
   onBack,
 }: WelcomeCelebrationProps) {
@@ -33,10 +39,27 @@ export function WelcomeCelebration({
       <button
         type="button"
         onClick={onBack}
-        className="animate-welcome-rise absolute top-6 left-6 z-20 inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#f2c8d8] bg-white/90 px-4 py-2.5 text-sm font-semibold text-[#7d3655] shadow-[0_6px_20px_rgba(184,72,117,0.14)] backdrop-blur-sm transition-all duration-150 hover:-translate-y-0.5 hover:border-[#df6798] hover:bg-white hover:text-[#b8295c] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
+        className="animate-welcome-rise absolute top-5 left-5 z-20 inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#f2c8d8] bg-white/90 px-4 py-2.5 text-sm font-semibold text-[#7d3655] shadow-[0_6px_20px_rgba(184,72,117,0.14)] backdrop-blur-sm transition-all duration-150 hover:-translate-y-0.5 hover:border-[#df6798] hover:bg-white hover:text-[#b8295c] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
       >
         <ArrowLeft className="h-4 w-4" />
         <span>Back</span>
+      </button>
+
+      {/* Top-Right Song Control */}
+      <button
+        type="button"
+        onClick={onToggleMusic}
+        className="animate-welcome-rise absolute top-5 right-5 z-20 inline-flex max-w-[190px] cursor-pointer items-center gap-2 rounded-full border border-[#f2c8d8] bg-white/90 px-3.5 py-2.5 text-xs font-semibold text-[#7d3655] shadow-[0_6px_20px_rgba(184,72,117,0.14)] backdrop-blur-sm transition-all duration-150 hover:-translate-y-0.5 hover:border-[#df6798] hover:bg-white hover:text-[#b8295c]"
+      >
+        {isMusicPlaying ? (
+          <Pause className="h-3.5 w-3.5 shrink-0 text-[#c93b6b]" />
+        ) : (
+          <Play className="h-3.5 w-3.5 shrink-0 text-[#c93b6b]" />
+        )}
+        <Music2 className="h-3.5 w-3.5 shrink-0 text-[#c93b6b]" />
+        <span className="truncate">
+          {isMusicPlaying ? musicLabel : 'Play song'}
+        </span>
       </button>
 
       {/* Soft radial glow */}

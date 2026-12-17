@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ImagePlus,
+  Lock,
   Pencil,
   Trash2,
   X,
@@ -16,6 +17,8 @@ import {
 } from '../utils/photoDb';
 
 interface MemoriesGalleryProps {
+  isAdmin: boolean;
+  onOpenAdmin: () => void;
   onToast: (message: string) => void;
 }
 
@@ -29,7 +32,11 @@ interface PendingUploadItem {
   caption: string;
 }
 
-export function MemoriesGallery({onToast}: MemoriesGalleryProps) {
+export function MemoriesGallery({
+  isAdmin,
+  onOpenAdmin,
+  onToast,
+}: MemoriesGalleryProps) {
   const [photos, setPhotos] = useState<StoredPhoto[]>([]);
   const [loading, setLoading] = useState(true);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -202,17 +209,28 @@ export function MemoriesGallery({onToast}: MemoriesGalleryProps) {
           </h2>
         </div>
 
-        <label className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-5 py-2.5 text-sm font-semibold text-white whitespace-nowrap shadow-[0_8px_22px_rgba(201,59,107,0.26)] transition-all duration-150 hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(201,59,107,0.34)] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[#c93b6b]">
-          <ImagePlus className="h-4 w-4 shrink-0" />
-          <span>Add photos</span>
-          <input
-            type="file"
-            accept="image/*"
-            multiple
-            onChange={handleFileChange}
-            className="sr-only"
-          />
-        </label>
+        {isAdmin ? (
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-5 py-2.5 text-sm font-semibold text-white whitespace-nowrap shadow-[0_8px_22px_rgba(201,59,107,0.26)] transition-all duration-150 hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(201,59,107,0.34)] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[#c93b6b]">
+            <ImagePlus className="h-4 w-4 shrink-0" />
+            <span>Add photos</span>
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={handleFileChange}
+              className="sr-only"
+            />
+          </label>
+        ) : (
+          <button
+            type="button"
+            onClick={onOpenAdmin}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#f2c8d8] bg-white px-4 py-2 text-xs font-semibold text-[#7d3655] whitespace-nowrap shadow-sm transition-colors hover:border-[#df6798] hover:text-[#b8295c]"
+          >
+            <Lock className="h-3.5 w-3.5 shrink-0" />
+            <span>Admin login to edit</span>
+          </button>
+        )}
       </div>
 
       {loading ? (
@@ -248,32 +266,34 @@ export function MemoriesGallery({onToast}: MemoriesGalleryProps) {
                   />
                 </button>
 
-                <div className="absolute top-4 right-4 z-10 flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      openEditModal(photo);
-                    }}
-                    title="Edit note"
-                    aria-label="Edit photo note"
-                    className="grid h-8 w-8 cursor-pointer place-items-center rounded-full border border-[#f4d2df] bg-white/95 text-[#7d3655] opacity-90 shadow-md transition-all duration-150 hover:scale-110 hover:bg-[#c93b6b] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      setPendingDelete(photo);
-                    }}
-                    title="Delete photo"
-                    aria-label={`Delete ${getDisplayCaption(photo)}`}
-                    className="grid h-8 w-8 cursor-pointer place-items-center rounded-full border border-[#f4d2df] bg-white/95 text-[#b83666] opacity-90 shadow-md transition-all duration-150 hover:scale-110 hover:bg-[#c93b6b] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                {isAdmin ? (
+                  <div className="absolute top-4 right-4 z-10 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        openEditModal(photo);
+                      }}
+                      title="Edit note"
+                      aria-label="Edit photo note"
+                      className="grid h-8 w-8 cursor-pointer place-items-center rounded-full border border-[#f4d2df] bg-white/95 text-[#7d3655] opacity-90 shadow-md transition-all duration-150 hover:scale-110 hover:bg-[#c93b6b] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        setPendingDelete(photo);
+                      }}
+                      title="Delete photo"
+                      aria-label={`Delete ${getDisplayCaption(photo)}`}
+                      className="grid h-8 w-8 cursor-pointer place-items-center rounded-full border border-[#f4d2df] bg-white/95 text-[#b83666] opacity-90 shadow-md transition-all duration-150 hover:scale-110 hover:bg-[#c93b6b] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : null}
 
                 <p className="mt-3 line-clamp-2 px-1 text-center font-display text-lg font-medium text-[#6e334e]">
                   {getDisplayCaption(photo)}
@@ -469,14 +489,16 @@ export function MemoriesGallery({onToast}: MemoriesGalleryProps) {
                 {getDisplayCaption(activePhoto)}
               </p>
               <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => openEditModal(activePhoto)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#f2c8d8] bg-[#fff5f9] px-3 py-1 text-xs font-semibold text-[#7d3655] hover:border-[#df6798] hover:text-[#b8295c]"
-                >
-                  <Pencil className="h-3 w-3" />
-                  <span>Edit note</span>
-                </button>
+                {isAdmin ? (
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(activePhoto)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#f2c8d8] bg-[#fff5f9] px-3 py-1 text-xs font-semibold text-[#7d3655] hover:border-[#df6798] hover:text-[#b8295c]"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    <span>Edit note</span>
+                  </button>
+                ) : null}
                 <span className="text-xs font-medium text-[#9f657e] tabular-nums">
                   {lightboxIndex + 1} / {photosWithUrls.length}
                 </span>

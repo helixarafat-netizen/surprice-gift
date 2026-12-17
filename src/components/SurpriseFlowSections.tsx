@@ -1,73 +1,27 @@
 import {useEffect, useRef, useState} from 'react';
 import {ArrowLeft, ArrowRight, Fingerprint, Sparkles} from 'lucide-react';
+import {DEFAULT_QUESTIONS, QuestionItem} from '../utils/adminAuth';
 import {BearMood, BubuDuduDuo} from './BubuDudu';
 import {HoverText} from './HoverText';
 
-export interface QuestionItem {
-  id: number;
-  prompt: string;
-  yesLabel: string;
-  noLabel: string;
-  yesReply: string;
-  noReply: string;
-}
-
-export const QUESTIONS: QuestionItem[] = [
-  {
-    id: 0,
-    prompt: '1. Do you love me? 🥺',
-    yesLabel: 'Yes 💗',
-    noLabel: 'No 🙈',
-    yesReply: 'Yayy! Bubu & Dudu are dancing with joy! 💗✨',
-    noReply: 'Hmph! Wrong answer — Bubu & Dudu are mad now! 💢 Click Yes to cheer them up!',
-  },
-  {
-    id: 1,
-    prompt: '2. Do I make you smile? 😊',
-    yesLabel: 'Yes 🌸',
-    noLabel: 'No 😅',
-    yesReply: 'Hehe! Bubu & Dudu love seeing your cute smile! 😊💕',
-    noReply: 'Grrr! Wrong answer — Bubu & Dudu are pouting! 💢 Try the happy button!',
-  },
-  {
-    id: 2,
-    prompt: '3. Will you make more memories with me? 📸',
-    yesLabel: 'Of course! 💕',
-    noLabel: 'Not sure 🙊',
-    yesReply: 'Woohoo! Bubu & Dudu cannot wait for more memories! 📸💗',
-    noReply: 'Hey! Bubu & Dudu crossed their arms angrily! 💢 Say Of course!',
-  },
-  {
-    id: 3,
-    prompt: '4. Can I be your favourite notification? 💌',
-    yesLabel: 'Always! 🥰',
-    noLabel: 'Maybe later 😄',
-    yesReply: 'Aww! Bubu & Dudu are melting with happiness! 💌✨',
-    noReply: 'Bubu & Dudu are grumpy now! 💢 Tap Always to make them smile!',
-  },
-  {
-    id: 4,
-    prompt: '5. One more hug in our next meet? 🧸',
-    yesLabel: 'Yes please! 🤗',
-    noLabel: "Let's see 🙈",
-    yesReply: 'Sending a giant happy Bubu & Dudu hug! 🧸💞',
-    noReply: 'No hug?! Bubu & Dudu are super mad! 💢 Click Yes please!',
-  },
-];
+export type {QuestionItem};
 
 interface QuestionSectionProps {
+  questions?: QuestionItem[];
   answers: Record<number, 'Yes' | 'No'>;
   onAnswer: (questionId: number, choice: 'Yes' | 'No') => void;
   onFinishQuestions: () => void;
 }
 
 export function QuestionSection({
+  questions = DEFAULT_QUESTIONS,
   answers,
   onAnswer,
   onFinishQuestions,
 }: QuestionSectionProps) {
   const [currentIdx, setCurrentIdx] = useState(0);
   const autoAdvanceTimerRef = useRef<number | null>(null);
+  const safeIdx = Math.min(currentIdx, Math.max(0, questions.length - 1));
 
   useEffect(() => {
     return () => {
@@ -84,7 +38,7 @@ export function QuestionSection({
     }
   };
 
-  const currentQuestion = QUESTIONS[currentIdx];
+  const currentQuestion = questions[safeIdx];
   const chosen = answers[currentQuestion.id];
   const bearMood: BearMood =
     chosen === 'Yes' ? 'happy' : chosen === 'No' ? 'angry' : 'neutral';
@@ -97,11 +51,11 @@ export function QuestionSection({
         : '';
 
   const answeredCount = Object.keys(answers).length;
-  const pct = ((currentIdx + (chosen ? 1 : 0)) / QUESTIONS.length) * 100;
+  const pct = ((safeIdx + (chosen ? 1 : 0)) / questions.length) * 100;
 
   const advanceStep = () => {
     clearAutoTimer();
-    if (currentIdx < QUESTIONS.length - 1) {
+    if (safeIdx < questions.length - 1) {
       setCurrentIdx((idx) => idx + 1);
     } else {
       onFinishQuestions();
@@ -114,7 +68,7 @@ export function QuestionSection({
     // Right answer ('Yes') makes Bubu & Dudu happy and smoothly advances; wrong answer ('No') keeps them angry so she can cheer them up!
     if (choice === 'Yes') {
       autoAdvanceTimerRef.current = window.setTimeout(() => {
-        if (currentIdx < QUESTIONS.length - 1) {
+        if (safeIdx < questions.length - 1) {
           setCurrentIdx((idx) => idx + 1);
         } else {
           onFinishQuestions();
@@ -142,7 +96,7 @@ export function QuestionSection({
 
         <span className="text-sm font-semibold text-[#b8295c] tabular-nums">
           <HoverText
-            text={`Question ${currentIdx + 1} of ${QUESTIONS.length} · ${answeredCount} answered 💗`}
+            text={`Question ${safeIdx + 1} of ${questions.length} · ${answeredCount} answered 💗`}
           />
         </span>
       </div>
@@ -164,15 +118,15 @@ export function QuestionSection({
           </div>
 
           <div className="mt-3 flex items-center justify-center gap-2">
-            {QUESTIONS.map((q, idx) => {
+            {questions.map((q, idx) => {
               const isDone = Boolean(answers[q.id]);
-              const isCurrent = idx === currentIdx;
+              const isCurrent = idx === safeIdx;
               return (
                 <button
                   key={q.id}
                   type="button"
                   onClick={() => {
-                    if (isDone || idx <= currentIdx) {
+                    if (isDone || idx <= safeIdx) {
                       clearAutoTimer();
                       setCurrentIdx(idx);
                     }
@@ -266,7 +220,7 @@ export function QuestionSection({
           <button
             type="button"
             onClick={handlePrevious}
-            disabled={currentIdx === 0}
+            disabled={safeIdx === 0}
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#f2c8d8] bg-white px-4 py-2 text-xs font-semibold text-[#8d3a5c] transition-all hover:bg-[#fff5f9] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -282,10 +236,10 @@ export function QuestionSection({
               <HoverText
                 text={
                   chosen === 'No'
-                    ? currentIdx < QUESTIONS.length - 1
+                    ? safeIdx < questions.length - 1
                       ? 'Skip anyway'
                       : 'Continue anyway'
-                    : currentIdx < QUESTIONS.length - 1
+                    : safeIdx < questions.length - 1
                       ? 'Next question'
                       : 'Continue to surprise'
                 }

@@ -1,8 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {Delete, RotateCcw} from 'lucide-react';
+import {getAppPin} from '../utils/adminAuth';
 import {BearMood, BubuDuduDuo} from './BubuDudu';
-
-const CORRECT_PIN = '1432';
 
 interface LockScreenProps {
   onUnlock: () => void;
@@ -24,7 +23,7 @@ export function LockScreen({onUnlock}: LockScreenProps) {
   const attemptUnlock = useCallback(
     (pinToTry: string) => {
       if (moodTimerRef.current) window.clearTimeout(moodTimerRef.current);
-      if (pinToTry === CORRECT_PIN) {
+      if (pinToTry === getAppPin()) {
         setError('');
         setMood('happy');
         moodTimerRef.current = window.setTimeout(() => {

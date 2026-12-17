@@ -1,130 +1,230 @@
-import {ArrowRight, Camera, Mail, Music2} from 'lucide-react';
+import {useEffect, useMemo, useRef, useState} from 'react';
+import {HomeScreenConfig} from '../utils/adminAuth';
+import {getRelationshipStats, pad2} from '../utils/loveCalendar';
 import {BubuDuduDuo} from './BubuDudu';
 
 export type GiftPageId =
   | 'welcome'
+  | 'calendar'
   | 'memories'
   | 'melody'
   | 'letter'
+  | 'diary'
   | 'gift'
   | 'game';
 
 interface HubPageProps {
-  onNavigate: (page: GiftPageId) => void;
+  homeConfig: HomeScreenConfig;
+  onBearHappy?: () => void;
 }
 
-const HOME_OPTIONS: Array<{
-  id: GiftPageId;
-  eyebrow: string;
-  title: string;
-  description: string;
-  icon: typeof Camera;
-}> = [
-  {
-    id: 'memories',
-    eyebrow: '01 · Photo Wall',
-    title: 'Add Photos 📸',
-    description: 'Open our polaroid gallery and add your favourite photos together.',
-    icon: Camera,
-  },
-  {
-    id: 'melody',
-    eyebrow: '02 · Music Player',
-    title: 'Add Music 🎵',
-    description: 'Choose a song from your device and listen while browsing.',
-    icon: Music2,
-  },
-  {
-    id: 'letter',
-    eyebrow: '03 · Heartfelt Note',
-    title: 'A Little Love Letter 💌',
-    description: 'Read a special keepsake letter written just for you, or edit it anytime.',
-    icon: Mail,
-  },
+const HAPPY_REACTIONS = [
+  'Yayy! You touched us — Bubu & Dudu are super happy! 💗✨',
+  'Hehe! Sending warm plush hugs to our Anisha! 🤗💞',
+  'Look how joyful Bubu & Dudu are because of your touch! 🥰🌸',
+  'Every tap fills our tiny world with endless love! 💖🎀',
 ];
 
-export function HubPage({onNavigate}: HubPageProps) {
+const HAPPY_PETALS = ['💗', '✨', '💞', '🌸', '🥰', '💖'];
+
+export function HubPage({homeConfig, onBearHappy}: HubPageProps) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [bearHappy, setBearHappy] = useState(false);
+  const [tapCount, setTapCount] = useState(0);
+  const happyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (happyTimerRef.current) {
+        window.clearTimeout(happyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const stats = useMemo(() => getRelationshipStats(nowMs), [nowMs]);
+  const upcoming = stats.today23rd ?? stats.next23rd;
+
+  const handleTouchBubuDudu = () => {
+    setBearHappy(true);
+    setTapCount((c) => c + 1);
+    onBearHappy?.();
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      try {
+        navigator.vibrate(30);
+      } catch {
+        // Vibration optional
+      }
+    }
+    if (happyTimerRef.current) {
+      window.clearTimeout(happyTimerRef.current);
+    }
+    happyTimerRef.current = window.setTimeout(() => {
+      setBearHappy(false);
+    }, 4200);
+  };
+
+  const currentReaction =
+    HAPPY_REACTIONS[(Math.max(1, tapCount) - 1) % HAPPY_REACTIONS.length];
+
   return (
     <div className="animate-page-enter">
-      {/* Editorial Hero Keepsake Banner */}
-      <section className="relative overflow-hidden rounded-[34px] border border-[#f4cedc] bg-gradient-to-br from-[#ffe2ec] via-[#fff3f7] to-[#fde3dc] px-6 py-12 text-center shadow-[0_22px_55px_rgba(196,84,130,0.14)] transition-all duration-300 hover:border-[#eab1c7] hover:shadow-[0_28px_68px_rgba(196,84,130,0.2)] sm:px-12 sm:py-14">
+      {/* Editorial Hero Keepsake Banner with Stylish Romantic Typography */}
+      <section className="relative overflow-hidden rounded-[34px] border border-[#f2c4da] bg-gradient-to-br from-[#ffe0ee] via-[#fff5f9] to-[#f3e7ff] px-6 py-12 text-center shadow-[0_24px_60px_rgba(196,84,130,0.16)] transition-all duration-300 hover:border-[#eab1c7] hover:shadow-[0_30px_72px_rgba(196,84,130,0.22)] sm:px-12 sm:py-16">
         <span
-          className="pointer-events-none absolute top-4 left-6 font-display text-7xl text-white/70 select-none sm:text-8xl"
+          className="pointer-events-none absolute top-4 left-6 font-display text-7xl text-white/75 select-none sm:text-8xl"
           aria-hidden="true"
         >
           ♡
         </span>
         <span
-          className="pointer-events-none absolute right-7 bottom-2 font-display text-7xl text-white/70 select-none sm:text-8xl"
+          className="pointer-events-none absolute right-7 bottom-2 font-display text-7xl text-white/75 select-none sm:text-8xl"
           aria-hidden="true"
         >
           ♡
         </span>
+        <span
+          className="animate-celebration-float pointer-events-none absolute top-7 right-8 text-2xl opacity-75 select-none sm:text-3xl"
+          aria-hidden="true"
+        >
+          ✨
+        </span>
+        <span
+          className="animate-celebration-float pointer-events-none absolute bottom-7 left-9 text-2xl opacity-70 select-none"
+          aria-hidden="true"
+        >
+          🌸
+        </span>
 
-        <p className="relative text-[11px] font-semibold tracking-[0.26em] text-[#b45b81] uppercase">
-          A special little place
-        </p>
+        {/* Stylish Cursive Eyebrow with Ornamental Dividers */}
+        <div className="relative flex items-center justify-center gap-3">
+          <span
+            className="h-px w-8 bg-gradient-to-r from-transparent to-[#d4729a] sm:w-14"
+            aria-hidden="true"
+          />
+          <p
+            style={{fontFamily: '"Dancing Script", cursive'}}
+            className="text-xl font-bold tracking-wide text-[#b03e6e] drop-shadow-[0_2px_6px_rgba(255,255,255,0.9)] sm:text-2xl"
+          >
+            ✦ {homeConfig.eyebrow} ✦
+          </p>
+          <span
+            className="h-px w-8 bg-gradient-to-l from-transparent to-[#d4729a] sm:w-14"
+            aria-hidden="true"
+          />
+        </div>
 
-        <h1 className="relative mx-auto mt-3 max-w-3xl font-display text-4xl leading-[1.08] font-bold tracking-tight text-[#a83160] [text-wrap:balance] sm:text-6xl">
-          WELLCOME ANISHA PAKHI 💗
+        {/* Rich Gradient Italic Display Heading */}
+        <h1 className="relative mx-auto mt-3 max-w-3xl bg-gradient-to-r from-[#9e1f53] via-[#d6336c] to-[#8338ec] bg-clip-text font-display text-4xl leading-[1.12] font-extrabold italic tracking-tight text-transparent drop-shadow-[0_6px_18px_rgba(201,59,107,0.16)] [text-wrap:balance] sm:text-6xl">
+          {homeConfig.heading}
         </h1>
 
-        <p className="relative mx-auto mt-4 max-w-xl text-base leading-relaxed text-[#6b394f] sm:text-[17px]">
-          Every picture holds a memory, every little moment means the world. Welcome to our tiny corner of happiness.
-        </p>
-
-        <div className="relative mt-5 flex justify-center">
-          <BubuDuduDuo size="md" />
+        {/* Decorative Heart Divider */}
+        <div
+          className="relative mx-auto mt-4 flex items-center justify-center gap-2 text-xs text-[#c95986]"
+          aria-hidden="true"
+        >
+          <span className="h-px w-10 bg-[#ebb6cc]" />
+          <span className="animate-beat text-sm">💗</span>
+          <span className="h-px w-10 bg-[#ebb6cc]" />
         </div>
-      </section>
 
-      {/* Home Page Options: Add Photos, Add Music, Little Love Letter */}
-      <section className="mt-10">
-        <div className="mb-5">
-          <p className="text-[11px] font-semibold tracking-[0.22em] text-[#b45b81] uppercase">
-            Our little corner
+        {/* Frosted Romantic Keepsake Subtitle Card */}
+        <div className="relative mx-auto mt-5 max-w-xl rounded-[24px] border border-white/85 bg-white/60 px-5 py-4 shadow-[0_10px_28px_rgba(184,72,117,0.09)] backdrop-blur-md sm:px-7 sm:py-5">
+          <p className="font-display text-base leading-relaxed font-medium italic whitespace-pre-line text-[#5e2942] sm:text-[19px]">
+            “{homeConfig.subtitle}”
           </p>
-          <h2 className="mt-1 font-display text-3xl font-semibold text-[#6a2c48] sm:text-4xl">
-            Choose an Option ✨
-          </h2>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          {HOME_OPTIONS.map((card) => {
-            const Icon = card.icon;
-            return (
-              <button
-                key={card.id}
-                type="button"
-                onClick={() => onNavigate(card.id)}
-                className="group flex cursor-pointer flex-col justify-between rounded-[26px] border border-[#f5d5e1] bg-white/92 p-6 text-left shadow-[0_10px_28px_rgba(184,72,117,0.07)] transition-all duration-200 hover:-translate-y-1.5 hover:border-[#df6798] hover:bg-gradient-to-b hover:from-white hover:to-[#fff5f9] hover:shadow-[0_20px_42px_rgba(184,72,117,0.16)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
+        {/* Live Relationship Counter Strip (Since Feb 23, 2026) */}
+        <div className="relative mx-auto mt-6 grid max-w-2xl grid-cols-1 gap-3 text-left sm:grid-cols-2">
+          <div className="rounded-2xl border border-white/85 bg-white/75 px-4 py-3.5 shadow-sm backdrop-blur-md">
+            <p className="text-[10px] font-bold tracking-[0.2em] text-[#b45b81] uppercase">
+              Together Since Feb 23, 2026 💗
+            </p>
+            <p className="mt-1 font-display text-2xl font-bold text-[#a82458] tabular-nums">
+              {stats.totalDays} Days Together
+            </p>
+            <p className="mt-0.5 text-xs font-medium text-[#6e3a59] tabular-nums">
+              {stats.years > 0 ? `${stats.years}y ` : ''}
+              {stats.months} {stats.months === 1 ? 'Month' : 'Months'},{' '}
+              {stats.days} {stats.days === 1 ? 'Day' : 'Days'} ·{' '}
+              {pad2(stats.hours)}:{pad2(stats.minutes)}:{pad2(stats.seconds)}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-white/85 bg-white/75 px-4 py-3.5 shadow-sm backdrop-blur-md">
+            <p className="text-[10px] font-bold tracking-[0.2em] text-[#7e3af2] uppercase">
+              {stats.is23rdToday
+                ? `Today · ${upcoming.formattedDate} 🎉`
+                : `Next 23rd · ${upcoming.formattedDate}`}
+            </p>
+            <p className="mt-1 font-display text-2xl font-bold text-[#6d28d9] tabular-nums">
+              {upcoming.totalDays} Days Milestone
+            </p>
+            <p className="mt-0.5 text-xs font-medium text-[#634182] tabular-nums">
+              {upcoming.years > 0 ? `${upcoming.years} Year ` : ''}
+              {upcoming.remainingMonths > 0 || upcoming.years === 0
+                ? `${upcoming.remainingMonths} ${upcoming.remainingMonths === 1 ? 'Month' : 'Months'}`
+                : ''}{' '}
+              ({upcoming.totalMonths} Total Months)
+            </p>
+          </div>
+        </div>
+
+        {/* Interactive Realistic Bubu & Dudu (Tap / Touch to make them Happy!) */}
+        <div className="relative mt-8 flex flex-col items-center justify-center">
+          <div className="relative inline-flex items-center justify-center">
+            {bearHappy ? (
+              <div
+                key={tapCount}
+                className="pointer-events-none absolute -inset-6 flex items-center justify-around"
+                aria-hidden="true"
               >
-                <div>
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-xs font-semibold tracking-wider text-[#b45b81] uppercase">
-                      {card.eyebrow}
-                    </span>
-                    <span className="grid h-10 w-10 place-items-center rounded-2xl border border-[#f5d5e1] bg-[#fff4f8] text-[#c93b6b] transition-transform duration-200 group-hover:scale-110 group-hover:rotate-6">
-                      <Icon className="h-4.5 w-4.5" />
-                    </span>
-                  </div>
+                {HAPPY_PETALS.map((petal, idx) => (
+                  <span
+                    key={idx}
+                    className="animate-petal text-xl sm:text-2xl"
+                    style={{animationDelay: `${idx * 60}ms`}}
+                  >
+                    {petal}
+                  </span>
+                ))}
+              </div>
+            ) : null}
 
-                  <h3 className="mt-4 font-display text-2xl font-semibold text-[#5e2942]">
-                    {card.title}
-                  </h3>
+            <button
+              type="button"
+              onClick={handleTouchBubuDudu}
+              aria-label="Touch Bubu and Dudu to make them happy"
+              className={`group relative min-h-[48px] min-w-[48px] cursor-pointer rounded-[34px] p-1.5 transition-transform duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#c93b6b] ${
+                bearHappy
+                  ? 'ring-4 ring-[#f59ec0]/60 shadow-[0_0_32px_rgba(224,72,126,0.34)]'
+                  : 'hover:scale-[1.03]'
+              }`}
+            >
+              <BubuDuduDuo size="md" mood={bearHappy ? 'happy' : 'neutral'} />
+            </button>
+          </div>
 
-                  <p className="mt-2 text-sm leading-relaxed text-[#7f4e64]">
-                    {card.description}
-                  </p>
-                </div>
-
-                <div className="mt-5 inline-flex items-center gap-1.5 text-xs font-semibold text-[#b8295c]">
-                  <span>Open page</span>
-                  <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-1" />
-                </div>
-              </button>
-            );
-          })}
+          <p
+            aria-live="polite"
+            className={`mt-3 max-w-sm text-xs font-semibold transition-all duration-200 sm:text-sm ${
+              bearHappy
+                ? 'rounded-2xl border border-[#f2c4da] bg-white/85 px-4 py-2 text-[#b8295c] shadow-sm'
+                : 'text-[#8c5270]'
+            }`}
+          >
+            {bearHappy
+              ? currentReaction
+              : 'Touch Bubu & Dudu to make them happy 💗'}
+          </p>
         </div>
       </section>
     </div>

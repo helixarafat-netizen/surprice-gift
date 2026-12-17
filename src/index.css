@@ -60,6 +60,215 @@
   box-shadow: 0 22px 45px rgba(173, 72, 112, 0.2);
 }
 
+/* Frosted Liquid Glass Effect for Menubar & All Interactive Touch Controls */
+@layer base {
+  button:not(:disabled):not(.no-glass):not([aria-label^='Go to question']),
+  [role='button']:not(.no-glass),
+  label:has(input[type='file']):not(.no-glass),
+  a[href]:not(.no-glass) {
+    position: relative;
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+}
+
+button:not(:disabled):not(.no-glass):not([aria-label^='Go to question']),
+[role='button']:not(.no-glass),
+label:has(input[type='file']):not(.no-glass),
+a[href]:not(.no-glass),
+.glass-touch-card {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 200ms ease,
+    border-color 200ms ease,
+    box-shadow 200ms ease,
+    color 180ms ease;
+}
+
+button:not(:disabled):not(.no-glass):not([aria-label^='Go to question'])::before,
+[role='button']:not(.no-glass)::before,
+label:has(input[type='file']):not(.no-glass)::before,
+a[href]:not(.no-glass)::before,
+.glass-touch-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  z-index: 1;
+  opacity: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.5) 0%,
+    rgba(255, 255, 255, 0.1) 52%,
+    rgba(255, 224, 238, 0.16) 100%
+  );
+  box-shadow: inset 0 1px 1.5px rgba(255, 255, 255, 0.88);
+  transition: opacity 160ms ease;
+}
+
+button:not(:disabled):not(.no-glass):not([aria-label^='Go to question'])::after,
+[role='button']:not(.no-glass)::after,
+label:has(input[type='file']):not(.no-glass)::after,
+a[href]:not(.no-glass)::after,
+.glass-touch-card::after {
+  content: '';
+  position: absolute;
+  inset: -20% -65%;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(
+    115deg,
+    transparent 35%,
+    rgba(255, 255, 255, 0.72) 50%,
+    transparent 65%
+  );
+  transform: translateX(-100%);
+  transition: transform 440ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button:not(:disabled):not(.no-glass):not([aria-label^='Go to question']):hover,
+button:not(:disabled):not(.no-glass):not([aria-label^='Go to question']):focus-visible,
+[role='button']:not(.no-glass):hover,
+[role='button']:not(.no-glass):focus-visible,
+label:has(input[type='file']):not(.no-glass):hover,
+a[href]:not(.no-glass):hover,
+.glass-touch-card:hover {
+  backdrop-filter: blur(16px) saturate(185%);
+  -webkit-backdrop-filter: blur(16px) saturate(185%);
+  box-shadow:
+    0 10px 26px rgba(201, 59, 107, 0.18),
+    0 0 0 1px rgba(255, 255, 255, 0.78),
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.88),
+    inset 0 -2px 6px rgba(217, 90, 140, 0.12);
+}
+
+button:not(:disabled):not(.no-glass):not([aria-label^='Go to question']):hover::before,
+button:not(:disabled):not(.no-glass):not([aria-label^='Go to question']):focus-visible::before,
+[role='button']:not(.no-glass):hover::before,
+[role='button']:not(.no-glass):focus-visible::before,
+label:has(input[type='file']):not(.no-glass):hover::before,
+a[href]:not(.no-glass):hover::before,
+.glass-touch-card:hover::before {
+  opacity: 0.7;
+}
+
+button:not(:disabled):not(.no-glass):not([aria-label^='Go to question']):active,
+[role='button']:not(.no-glass):active,
+label:has(input[type='file']):not(.no-glass):active,
+a[href]:not(.no-glass):active,
+.glass-touch-card:active {
+  scale: 0.96;
+  backdrop-filter: blur(22px) saturate(210%);
+  -webkit-backdrop-filter: blur(22px) saturate(210%);
+  box-shadow:
+    0 8px 24px rgba(201, 59, 107, 0.24),
+    0 0 0 2px rgba(255, 255, 255, 0.82),
+    inset 0 2px 5px rgba(255, 255, 255, 0.95),
+    inset 0 -2px 8px rgba(201, 59, 107, 0.16);
+}
+
+button[aria-label^='Piano lane']:active {
+  scale: 1;
+}
+
+button:not(:disabled):not(.no-glass):not([aria-label^='Go to question']):active::before,
+[role='button']:not(.no-glass):active::before,
+label:has(input[type='file']):not(.no-glass):active::before,
+a[href]:not(.no-glass):active::before,
+.glass-touch-card:active::before {
+  opacity: 1;
+}
+
+button:not(:disabled):not(.no-glass):not([aria-label^='Go to question']):hover::after,
+button:not(:disabled):not(.no-glass):not([aria-label^='Go to question']):active::after,
+[role='button']:not(.no-glass):hover::after,
+[role='button']:not(.no-glass):active::after,
+label:has(input[type='file']):not(.no-glass):hover::after,
+label:has(input[type='file']):not(.no-glass):active::after,
+a[href]:not(.no-glass):hover::after,
+a[href]:not(.no-glass):active::after,
+.glass-touch-card:hover::after,
+.glass-touch-card:active::after {
+  transform: translateX(100%);
+}
+
+.glass-touch-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.glass-menu-btn {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(255, 244, 249, 0.52) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(12px) saturate(165%);
+  -webkit-backdrop-filter: blur(12px) saturate(165%);
+  box-shadow:
+    0 4px 16px rgba(184, 72, 117, 0.08),
+    inset 0 1px 1px rgba(255, 255, 255, 0.95),
+    inset 0 -1px 1px rgba(212, 110, 152, 0.12);
+}
+
+.glass-menu-btn:hover,
+.glass-menu-btn:focus-visible {
+  transform: translateY(-1px);
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.54) 0%,
+    rgba(255, 224, 238, 0.38) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.98);
+}
+
+.glass-menu-btn:active {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.36) 0%,
+    rgba(255, 210, 230, 0.32) 100%
+  );
+  border-color: rgba(255, 255, 255, 1);
+}
+
+.glass-menu-btn-active {
+  background: linear-gradient(
+    135deg,
+    rgba(227, 86, 134, 0.84) 0%,
+    rgba(196, 52, 102, 0.88) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.65);
+  color: #ffffff;
+  backdrop-filter: blur(14px) saturate(180%);
+  -webkit-backdrop-filter: blur(14px) saturate(180%);
+  box-shadow:
+    0 8px 22px rgba(201, 59, 107, 0.28),
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.58),
+    inset 0 -1px 2px rgba(130, 20, 60, 0.2);
+}
+
+.glass-menu-panel {
+  background: rgba(255, 250, 253, 0.78);
+  border-color: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  box-shadow:
+    0 20px 46px rgba(84, 40, 61, 0.2),
+    inset 0 1px 1px rgba(255, 255, 255, 0.95);
+}
+
+.glass-menu-item:hover,
+.glass-menu-item:active {
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
 /* Ambient & Fullscreen Welcome Animations */
 @keyframes beat {
   0%, 100% { transform: scale(1); }
