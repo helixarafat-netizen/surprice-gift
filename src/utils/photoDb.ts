@@ -249,13 +249,22 @@ export async function removePhoto(id: number): Promise<void> {
   }
 }
 
+async function normalizeToMemoryBlob(
+  blob: Blob,
+  fallbackMime: string,
+): Promise<Blob> {
+  const mime = blob.type || fallbackMime;
+  const buf = await blob.arrayBuffer();
+  return new Blob([buf], {type: mime});
+}
+
 async function uploadImageToServer(
   uid: string,
   blob: Blob,
   title: string,
   caption: string,
   created: number,
-): Promise<boolean> {
+): Promise<{ok: boolean; status: number}> {
   try {
     const buf = await blob.arrayBuffer();
     const res = await fetch(`/api/photos/image/${encodeURIComponent(uid)}`, {
@@ -269,9 +278,9 @@ async function uploadImageToServer(
       },
       body: buf,
     });
-    return res.ok;
+    return {ok: res.ok, status: res.status};
   } catch {
-    return false;
+    return {ok: false, status: 0};
   }
 }
 
@@ -279,7 +288,7 @@ async function uploadAudioToServer(
   uid: string,
   blob: Blob,
   musicTitle: string,
-): Promise<boolean> {
+): Promise<{ok: boolean; status: number}> {
   try {
     const buf = await blob.arrayBuffer();
     const res = await fetch(`/api/photos/audio/${encodeURIComponent(uid)}`, {
@@ -291,9 +300,9 @@ async function uploadAudioToServer(
       },
       body: buf,
     });
-    return res.ok;
+    return {ok: res.ok, status: res.status};
   } catch {
-    return false;
+    return {ok: false, status: 0};
   }
 }
 
@@ -309,12 +318,15 @@ function localRecordToGalleryItem(
   const title = serverOverride?.title?.trim() || defaultTitle;
   const caption = serverOverride?.caption?.trim() || defaultCaption;
 
-  const hasMusic = serverOverride
-    ? serverOverride.hasMusic
-    : Boolean(rec.musicBlob);
+  const hasLocalMusic = Boolean(rec.musicBlob);
+  const hasServerMusic = Boolean(serverOverride?.hasMusic);
+  const hasMusic = hasServerMusic || hasLocalMusic;
   const musicTitle = hasMusic
-    ? serverOverride?.musicTitle?.trim() ||
+    ? (hasServerMusic
+        ? serverOverride?.musicTitle?.trim()
+        : rec.musicTitle?.trim()) ||
       rec.musicTitle?.trim() ||
+      serverOverride?.musicTitle?.trim() ||
       'Attached Song'
     : '';
 
@@ -324,6 +336,7 @@ function localRecordToGalleryItem(
     if (
       rec.musicBlob &&
       (!serverOverride ||
+        !serverOverride.hasMusic ||
         serverOverride.musicSize === 0 ||
         rec.musicBlob.size === serverOverride.musicSize)
     ) {
@@ -332,6 +345,9 @@ function localRecordToGalleryItem(
     } else if (serverOverride?.musicUrl) {
       musicUrl = serverOverride.musicUrl;
       isMusicBlobUrl = false;
+    } else if (rec.musicBlob) {
+      musicUrl = URL.createObjectURL(rec.musicBlob);
+      isMusicBlobUrl = true;
     }
   }
 
@@ -390,8 +406,14 @@ export async function syncAndLoadPhotos(): Promise<GalleryPhotoItem[]> {
         handledUids.add(sp.id);
         const localRec = localByUid.get(sp.id);
         if (localRec) {
-          // Cache missing audio locally if server has music & local doesn't yet
-          if (sp.hasMusic && !localRec.musicBlob && sp.musicUrl) {
+          // Cache missing or updated audio locally if server has music
+          const needsAudioSyncFromServer =
+            sp.hasMusic &&
+            Boolean(sp.musicUrl) &&
+            (!localRec.musicBlob ||
+              (sp.musicSize > 0 && localRec.musicBlob.size !== sp.musicSize));
+
+          if (needsAudioSyncFromServer && sp.musicUrl) {
             void fetch(sp.musicUrl)
               .then((r) => (r.ok ? r.blob() : null))
               .then((audioBlob) => {
@@ -406,6 +428,13 @@ export async function syncAndLoadPhotos(): Promise<GalleryPhotoItem[]> {
                 });
               })
               .catch(() => {});
+          } else if (!sp.hasMusic && localRec.musicBlob) {
+            // Local has unsynced music -> upload to server in background
+            void uploadAudioToServer(
+              sp.id,
+              localRec.musicBlob,
+              localRec.musicTitle || 'Attached Song',
+            );
           }
           items.push(localRecordToGalleryItem(localRec, sp));
         } else {
@@ -464,7 +493,7 @@ export async function syncAndLoadPhotos(): Promise<GalleryPhotoItem[]> {
             item.caption,
             item.created,
           );
-          if (uploadedImg && lr.musicBlob) {
+          if (uploadedImg.ok && lr.musicBlob) {
             await uploadAudioToServer(
               uid,
               lr.musicBlob,
@@ -510,33 +539,35 @@ export async function createPhotoWithMusic(input: {
       'Our Special Song'
     : '';
 
+  const imageBlob = await normalizeToMemoryBlob(input.imageFile, 'image/jpeg');
+  const musicBlob = input.musicFile
+    ? await normalizeToMemoryBlob(input.musicFile, 'audio/mpeg')
+    : null;
+
   const localId = await addPhoto({
     uid,
-    blob: input.imageFile,
+    blob: imageBlob,
     name: input.imageFile.name,
     title: cleanTitle,
     caption: cleanCaption,
-    musicBlob: input.musicFile ?? null,
+    musicBlob,
     musicTitle: cleanMusicTitle,
-    musicMimeType: input.musicFile ? input.musicFile.type || 'audio/mpeg' : null,
+    musicMimeType: musicBlob ? musicBlob.type || 'audio/mpeg' : null,
     created,
   });
 
   let savedOnServer = false;
-  const imgOk = await uploadImageToServer(
+  const imgRes = await uploadImageToServer(
     uid,
-    input.imageFile,
+    imageBlob,
     cleanTitle,
     cleanCaption,
     created,
   );
-  if (imgOk) {
-    if (input.musicFile) {
-      savedOnServer = await uploadAudioToServer(
-        uid,
-        input.musicFile,
-        cleanMusicTitle,
-      );
+  if (imgRes.ok) {
+    if (musicBlob) {
+      const audRes = await uploadAudioToServer(uid, musicBlob, cleanMusicTitle);
+      savedOnServer = audRes.ok;
     } else {
       savedOnServer = true;
     }
@@ -562,12 +593,18 @@ export async function updatePhotoWithMusic(input: {
   const cleanTitle = input.title.trim() || 'Sweet Memory';
   const cleanCaption = input.caption.trim() || 'A sweet memory ♡';
 
+  const normalizedNewMusicBlob = input.newMusicFile
+    ? await normalizeToMemoryBlob(input.newMusicFile, 'audio/mpeg')
+    : null;
+
   const existingLocal = await findLocalPhoto(input.uid, input.localId);
+  let savedLocally = false;
+
   if (existingLocal) {
     const nextMusicBlob = input.removeMusic
       ? null
-      : input.newMusicFile !== undefined
-        ? input.newMusicFile
+      : normalizedNewMusicBlob
+        ? normalizedNewMusicBlob
         : (existingLocal.musicBlob ?? null);
 
     const nextMusicTitle = input.removeMusic
@@ -582,11 +619,11 @@ export async function updatePhotoWithMusic(input: {
 
     const nextMusicMimeType = input.removeMusic
       ? null
-      : input.newMusicFile
-        ? input.newMusicFile.type || 'audio/mpeg'
+      : normalizedNewMusicBlob
+        ? normalizedNewMusicBlob.type || 'audio/mpeg'
         : existingLocal.musicMimeType ?? null;
 
-    await putLocalPhotoRecord({
+    savedLocally = await putLocalPhotoRecord({
       ...existingLocal,
       uid: input.uid,
       title: cleanTitle,
@@ -597,33 +634,64 @@ export async function updatePhotoWithMusic(input: {
     });
   }
 
-  // Sync changes to server
+  // Sync changes to server (if photo is missing on server, upload image first and retry)
+  let savedOnServer = false;
   try {
-    if (input.newMusicFile) {
+    const ensureServerPhotoExists = async (): Promise<boolean> => {
+      if (!existingLocal?.blob) return false;
+      const upImg = await uploadImageToServer(
+        input.uid,
+        existingLocal.blob,
+        cleanTitle,
+        cleanCaption,
+        existingLocal.created || Date.now(),
+      );
+      return upImg.ok;
+    };
+
+    if (normalizedNewMusicBlob && input.newMusicFile) {
       const songTitle =
         input.musicTitle?.trim() ||
         stripFileExtension(input.newMusicFile.name) ||
         'Our Special Song';
-      const audioOk = await uploadAudioToServer(
+
+      let audioRes = await uploadAudioToServer(
         input.uid,
-        input.newMusicFile,
+        normalizedNewMusicBlob,
         songTitle,
       );
-      if (!audioOk) {
+      if (!audioRes.ok && audioRes.status === 404) {
+        const ensured = await ensureServerPhotoExists();
+        if (ensured) {
+          audioRes = await uploadAudioToServer(
+            input.uid,
+            normalizedNewMusicBlob,
+            songTitle,
+          );
+        }
+      }
+
+      if (!audioRes.ok) {
+        notifyPhotosLibraryChanged();
         return {
-          ok: existingLocal !== null,
-          error: existingLocal
+          ok: savedLocally,
+          error: savedLocally
             ? undefined
-            : 'Failed to upload replacement song to server.',
+            : 'Failed to save replacement song.',
         };
       }
+      savedOnServer = true;
     } else if (input.removeMusic) {
-      await fetch(`/api/photos/audio/${encodeURIComponent(input.uid)}`, {
-        method: 'DELETE',
-      });
+      const delRes = await fetch(
+        `/api/photos/audio/${encodeURIComponent(input.uid)}`,
+        {
+          method: 'DELETE',
+        },
+      );
+      savedOnServer = delRes.ok;
     }
 
-    await fetch(`/api/photos/${encodeURIComponent(input.uid)}`, {
+    let patchRes = await fetch(`/api/photos/${encodeURIComponent(input.uid)}`, {
       method: 'PATCH',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({
@@ -632,12 +700,48 @@ export async function updatePhotoWithMusic(input: {
         ...(input.musicTitle !== undefined ? {musicTitle: input.musicTitle} : {}),
       }),
     });
-    notifyPhotosLibraryChanged();
-    return {ok: true};
+
+    if (patchRes.status === 404 && existingLocal?.blob) {
+      const ensured = await ensureServerPhotoExists();
+      if (ensured) {
+        if (existingLocal.musicBlob && !input.removeMusic && !normalizedNewMusicBlob) {
+          await uploadAudioToServer(
+            input.uid,
+            existingLocal.musicBlob,
+            input.musicTitle?.trim() ||
+              existingLocal.musicTitle ||
+              'Attached Song',
+          );
+        }
+        patchRes = await fetch(`/api/photos/${encodeURIComponent(input.uid)}`, {
+          method: 'PATCH',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            title: cleanTitle,
+            caption: cleanCaption,
+            ...(input.musicTitle !== undefined
+              ? {musicTitle: input.musicTitle}
+              : {}),
+          }),
+        });
+      }
+    }
+
+    if (patchRes.ok) {
+      savedOnServer = true;
+    }
   } catch {
-    notifyPhotosLibraryChanged();
-    return {ok: existingLocal !== null};
+    // Offline or network issue - local IndexedDB still holds changes if savedLocally
   }
+
+  notifyPhotosLibraryChanged();
+  if (!savedLocally && !savedOnServer) {
+    return {
+      ok: false,
+      error: 'Could not save photo & music changes. Please try again.',
+    };
+  }
+  return {ok: true};
 }
 
 export async function deletePhotoRecord(

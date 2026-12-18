@@ -132,6 +132,9 @@ class RomanticMelodyEngine {
       window.clearTimeout(this.timerId);
       this.timerId = null;
     }
+    if (this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => {});
+    }
   }
 
   private scheduleNext(): void {

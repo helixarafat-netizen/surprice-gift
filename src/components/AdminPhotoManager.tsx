@@ -46,9 +46,15 @@ export function AdminPhotoManager({
   onToast,
   onOpenGallery,
 }: AdminPhotoManagerProps) {
-  const {playlistTracks, bgTracks} = useMusic();
+  const {playlistTracks, bgTracks, photoCurrentId, photoCurrentSrc, stopPhotoMusic} =
+    useMusic();
   const [photos, setPhotos] = useState<GalleryPhotoItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const activePhotoSrcRef = useRef<string | null>(photoCurrentSrc);
+
+  useEffect(() => {
+    activePhotoSrcRef.current = photoCurrentSrc;
+  }, [photoCurrentSrc]);
 
   // Deduplicated saved audio tracks from app's Playlist + Background music
   const savedAppSongs = useMemo<MusicTrackItem[]>(() => {
@@ -138,26 +144,30 @@ export function AdminPhotoManager({
     [onToast, previewPlayingKey, stopPreviewAudio],
   );
 
-  const revokeUrls = useCallback((items: GalleryPhotoItem[]) => {
-    for (const item of items) {
-      if (item.isImageBlobUrl && item.imageUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(item.imageUrl);
+  const revokeUrls = useCallback(
+    (items: GalleryPhotoItem[], keepSrc?: string | null) => {
+      for (const item of items) {
+        if (item.isImageBlobUrl && item.imageUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(item.imageUrl);
+        }
+        if (
+          item.isMusicBlobUrl &&
+          item.musicUrl &&
+          item.musicUrl.startsWith('blob:') &&
+          item.musicUrl !== keepSrc
+        ) {
+          URL.revokeObjectURL(item.musicUrl);
+        }
       }
-      if (
-        item.isMusicBlobUrl &&
-        item.musicUrl &&
-        item.musicUrl.startsWith('blob:')
-      ) {
-        URL.revokeObjectURL(item.musicUrl);
-      }
-    }
-  }, []);
+    },
+    [],
+  );
 
   const loadPhotos = useCallback(async () => {
     try {
       const next = await syncAndLoadPhotos();
       setPhotos((prev) => {
-        revokeUrls(prev);
+        revokeUrls(prev, activePhotoSrcRef.current);
         return next;
       });
       if (!hasUserSwitchedTabRef.current) {
@@ -182,7 +192,16 @@ export function AdminPhotoManager({
   }, [loadPhotos]);
 
   useEffect(() => {
+    const handleVisibility = () => {
+      if (document.hidden || document.visibilityState === 'hidden') {
+        stopPreviewAudio();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', stopPreviewAudio);
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', stopPreviewAudio);
       stopPreviewAudio();
       if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
       if (musicPreviewUrl) URL.revokeObjectURL(musicPreviewUrl);
@@ -308,6 +327,9 @@ export function AdminPhotoManager({
         return;
       }
       resetNewForm();
+      hasUserSwitchedTabRef.current = true;
+      setSubTab('existing');
+      await loadPhotos();
       onToast(
         musicFile
           ? 'Photo with song saved permanently 💕🎵'
@@ -382,10 +404,21 @@ export function AdminPhotoManager({
 
   const handleSaveEdit = async () => {
     if (!editingPhoto) return;
+    if (editNewMusicFile) {
+      const audErr = validateAudioFile(editNewMusicFile);
+      if (audErr) {
+        setEditError(audErr);
+        return;
+      }
+    }
     setSavingEdit(true);
     setEditError(null);
     stopPreviewAudio();
     try {
+      const changedAudio = Boolean(editNewMusicFile || editRemoveMusic);
+      if (changedAudio && photoCurrentId === editingPhoto.uid) {
+        stopPhotoMusic();
+      }
       const res = await updatePhotoWithMusic({
         uid: editingPhoto.uid,
         localId: editingPhoto.localId,
@@ -403,6 +436,7 @@ export function AdminPhotoManager({
       setEditingPhoto(null);
       setEditNewMusicFile(null);
       setEditMusicPreviewUrl(null);
+      await loadPhotos();
       onToast('Photo & music updated 💗');
     } catch {
       setEditError('Failed to save changes.');

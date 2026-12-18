@@ -375,6 +375,49 @@ export function MusicProvider({children}: {children: ReactNode}) {
     };
   }, []);
 
+  // Automatically turn off all app music when leaving, backgrounding, or closing the app
+  useEffect(() => {
+    const stopAllAudioOnLeave = () => {
+      if (backgroundAudioRef.current) {
+        backgroundAudioRef.current.pause();
+      }
+      romanticMelody.stop();
+      setBgAudioPlaying(false);
+      setBgMelodyPlaying(false);
+      setBgAutoplayBlocked(false);
+
+      if (playlistAudioRef.current) {
+        playlistAudioRef.current.pause();
+      }
+      setPlaylistIsPlaying(false);
+      setPlaylistAutoplayBlocked(false);
+
+      if (photoAudioRef.current) {
+        photoAudioRef.current.pause();
+      }
+      setPhotoIsPlaying(false);
+      setPhotoAutoplayBlocked(false);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden || document.visibilityState === 'hidden') {
+        stopAllAudioOnLeave();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', stopAllAudioOnLeave);
+    window.addEventListener('beforeunload', stopAllAudioOnLeave);
+    document.addEventListener('freeze', stopAllAudioOnLeave);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', stopAllAudioOnLeave);
+      window.removeEventListener('beforeunload', stopAllAudioOnLeave);
+      document.removeEventListener('freeze', stopAllAudioOnLeave);
+    };
+  }, []);
+
   const bgCurrentTrack = useMemo(
     () =>
       bgActiveTrackId
@@ -765,8 +808,10 @@ export function MusicProvider({children}: {children: ReactNode}) {
             ? `Added ${pending.length} background songs & saved permanently 🎵`
             : 'Background music saved permanently & playing 🎵',
         );
+      } else {
+        notify('Could not save background music. Please try again.');
       }
-      return true;
+      return anySaved;
     },
     [bgVolume, notify, playHtmlAudioElement],
   );
@@ -1083,8 +1128,10 @@ export function MusicProvider({children}: {children: ReactNode}) {
             ? `Added ${pending.length} songs to Playlist & playing 🎧`
             : 'Song added to Playlist & saved permanently 🎧',
         );
+      } else {
+        notify('Could not save playlist song. Please try again.');
       }
-      return true;
+      return anySaved;
     },
     [notify, playPlaylistTrackItem],
   );

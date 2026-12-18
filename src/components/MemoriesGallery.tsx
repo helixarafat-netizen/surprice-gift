@@ -279,7 +279,16 @@ export function MemoriesGallery({
   }, [photos]);
 
   useEffect(() => {
+    const handleVisibility = () => {
+      if (document.hidden || document.visibilityState === 'hidden') {
+        stopPreviewAudio();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', stopPreviewAudio);
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', stopPreviewAudio);
       stopPhotoMusic();
       stopPreviewAudio();
       revokeItemUrls(photosRef.current);
