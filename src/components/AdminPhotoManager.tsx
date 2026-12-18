@@ -1,7 +1,15 @@
-import {ChangeEvent, useCallback, useEffect, useRef, useState} from 'react';
+import {
+  ChangeEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   Camera,
   ImagePlus,
+  Library,
   Music2,
   Pause,
   Pencil,
@@ -12,13 +20,18 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import {useMusic} from '../context/MusicContext';
+import type {MusicTrackItem} from '../utils/audioDb';
 import {
+  AUDIO_FILE_ACCEPT,
   createPhotoWithMusic,
   deletePhotoRecord,
   type GalleryPhotoItem,
+  IMAGE_FILE_ACCEPT,
   PHOTO_LIBRARY_CHANGED_EVENT,
   stripFileExtension,
   syncAndLoadPhotos,
+  trackToAudioFile,
   updatePhotoWithMusic,
   validateAudioFile,
   validateImageFile,
@@ -33,8 +46,25 @@ export function AdminPhotoManager({
   onToast,
   onOpenGallery,
 }: AdminPhotoManagerProps) {
+  const {playlistTracks, bgTracks} = useMusic();
   const [photos, setPhotos] = useState<GalleryPhotoItem[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Deduplicated saved audio tracks from app's Playlist + Background music
+  const savedAppSongs = useMemo<MusicTrackItem[]>(() => {
+    const map = new Map<string, MusicTrackItem>();
+    for (const t of [...playlistTracks, ...bgTracks]) {
+      if (t.url && !map.has(t.name.toLowerCase())) {
+        map.set(t.name.toLowerCase(), t);
+      }
+    }
+    return Array.from(map.values());
+  }, [bgTracks, playlistTracks]);
+
+  // Sub-view switcher so Android users immediately see existing photos to set music on, or switch to Add New Photo in 1 tap
+  const [subTab, setSubTab] = useState<'existing' | 'add'>('existing');
+  const hasUserSwitchedTabRef = useRef(false);
+  const editSectionRef = useRef<HTMLDivElement | null>(null);
 
   // Add New Photo form state
   const [imageFile, setImageFile] = useState<File | null>(null);
@@ -44,6 +74,8 @@ export function AdminPhotoManager({
   const [musicFile, setMusicFile] = useState<File | null>(null);
   const [musicPreviewUrl, setMusicPreviewUrl] = useState<string | null>(null);
   const [musicTitleDraft, setMusicTitleDraft] = useState('');
+  const [showNewSavedPicker, setShowNewSavedPicker] = useState(false);
+  const [loadingSavedSong, setLoadingSavedSong] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [savingNew, setSavingNew] = useState(false);
 
@@ -57,6 +89,7 @@ export function AdminPhotoManager({
     null,
   );
   const [editRemoveMusic, setEditRemoveMusic] = useState(false);
+  const [showEditSavedPicker, setShowEditSavedPicker] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
 
@@ -127,6 +160,9 @@ export function AdminPhotoManager({
         revokeUrls(prev);
         return next;
       });
+      if (!hasUserSwitchedTabRef.current) {
+        setSubTab(next.length > 0 ? 'existing' : 'add');
+      }
     } catch {
       onToast('Could not load saved photos.');
     } finally {
@@ -176,6 +212,18 @@ export function AdminPhotoManager({
     }
   };
 
+  const applyNewAudioFile = (file: File, preferredTitle?: string) => {
+    stopPreviewAudio();
+    setFormError(null);
+    if (musicPreviewUrl) URL.revokeObjectURL(musicPreviewUrl);
+    setMusicFile(file);
+    setMusicPreviewUrl(URL.createObjectURL(file));
+    setShowNewSavedPicker(false);
+    setMusicTitleDraft(
+      preferredTitle || stripFileExtension(file.name) || 'Our Special Song',
+    );
+  };
+
   const handleNewMusicPick = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] ?? null;
     e.target.value = '';
@@ -187,14 +235,19 @@ export function AdminPhotoManager({
       onToast(err);
       return;
     }
+    applyNewAudioFile(file);
+  };
 
-    stopPreviewAudio();
-    setFormError(null);
-    if (musicPreviewUrl) URL.revokeObjectURL(musicPreviewUrl);
-    setMusicFile(file);
-    setMusicPreviewUrl(URL.createObjectURL(file));
-    if (!musicTitleDraft.trim()) {
-      setMusicTitleDraft(stripFileExtension(file.name) || 'Our Special Song');
+  const handlePickSavedSongForNew = async (track: MusicTrackItem) => {
+    setLoadingSavedSong(true);
+    try {
+      const file = await trackToAudioFile(track);
+      applyNewAudioFile(file, stripFileExtension(track.name) || track.name);
+      onToast(`Selected "${track.name}" 🎵`);
+    } catch {
+      onToast('Could not attach that saved song.');
+    } finally {
+      setLoadingSavedSong(false);
     }
   };
 
@@ -217,6 +270,7 @@ export function AdminPhotoManager({
     setMusicFile(null);
     setMusicPreviewUrl(null);
     setMusicTitleDraft('');
+    setShowNewSavedPicker(false);
     setFormError(null);
   };
 
@@ -276,7 +330,27 @@ export function AdminPhotoManager({
     setEditNewMusicFile(null);
     setEditMusicPreviewUrl(null);
     setEditRemoveMusic(false);
+    setShowEditSavedPicker(false);
     setEditError(null);
+    window.setTimeout(() => {
+      editSectionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    }, 60);
+  };
+
+  const applyEditAudioFile = (file: File, preferredTitle?: string) => {
+    stopPreviewAudio();
+    setEditError(null);
+    if (editMusicPreviewUrl) URL.revokeObjectURL(editMusicPreviewUrl);
+    setEditNewMusicFile(file);
+    setEditMusicPreviewUrl(URL.createObjectURL(file));
+    setEditRemoveMusic(false);
+    setShowEditSavedPicker(false);
+    setEditMusicTitle(
+      preferredTitle || stripFileExtension(file.name) || 'Our Special Song',
+    );
   };
 
   const handleEditMusicPick = (e: ChangeEvent<HTMLInputElement>) => {
@@ -290,14 +364,20 @@ export function AdminPhotoManager({
       onToast(err);
       return;
     }
+    applyEditAudioFile(file);
+  };
 
-    stopPreviewAudio();
-    setEditError(null);
-    if (editMusicPreviewUrl) URL.revokeObjectURL(editMusicPreviewUrl);
-    setEditNewMusicFile(file);
-    setEditMusicPreviewUrl(URL.createObjectURL(file));
-    setEditRemoveMusic(false);
-    setEditMusicTitle(stripFileExtension(file.name) || 'Our Special Song');
+  const handlePickSavedSongForEdit = async (track: MusicTrackItem) => {
+    setLoadingSavedSong(true);
+    try {
+      const file = await trackToAudioFile(track);
+      applyEditAudioFile(file, stripFileExtension(track.name) || track.name);
+      onToast(`Attached "${track.name}" — tap Save Changes 🎵`);
+    } catch {
+      onToast('Could not attach that saved song.');
+    } finally {
+      setLoadingSavedSong(false);
+    }
   };
 
   const handleSaveEdit = async () => {
@@ -353,7 +433,7 @@ export function AdminPhotoManager({
     : editMusicPreviewUrl || (editingPhoto?.hasMusic ? editingPhoto.musicUrl : null);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Header Banner */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f2c8d8] bg-[#fff5f9] px-4 py-3">
         <div>
@@ -362,7 +442,7 @@ export function AdminPhotoManager({
             <span>Photo With Music Studio ({photos.length} saved)</span>
           </p>
           <p className="text-[11px] text-[#8f5770]">
-            Attach a dedicated song to any photo — clicking that photo plays only its song!
+            Tap &ldquo;Set Music&rdquo; on any photo or upload a new photo with a song.
           </p>
         </div>
         <button
@@ -374,197 +454,50 @@ export function AdminPhotoManager({
         </button>
       </div>
 
-      {/* Add New Photo With Music Form */}
-      <div className="space-y-4 rounded-2xl border border-[#f3cde0] bg-gradient-to-br from-[#fff9fc] to-white p-4 shadow-sm sm:p-5">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#5e2942]">
-            <Plus className="h-4 w-4 text-[#c93b6b]" />
-            <span>Add New Photo</span>
-          </h3>
-          {imageFile || titleDraft || captionDraft || musicFile ? (
-            <button
-              type="button"
-              onClick={resetNewForm}
-              className="cursor-pointer text-xs font-semibold text-[#8f5770] hover:text-[#b8295c]"
-            >
-              Clear form
-            </button>
-          ) : null}
-        </div>
-
-        {/* 1. Upload Photo (Required) + Live Preview */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-[140px_1fr]">
-          <div className="space-y-2">
-            <div className="relative grid h-36 w-full place-items-center overflow-hidden rounded-2xl border-2 border-dashed border-[#eab4c9] bg-[#fff5f9]">
-              {imagePreviewUrl ? (
-                <img
-                  src={imagePreviewUrl}
-                  alt="Selected preview"
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <div className="px-2 text-center text-[11px] text-[#9c657d]">
-                  <ImagePlus className="mx-auto mb-1 h-6 w-6 text-[#c93b6b]" />
-                  <span>Photo Preview</span>
-                </div>
-              )}
-            </div>
-            <label className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[#f2c8d8] bg-white px-3 text-xs font-semibold text-[#b8295c] shadow-sm hover:border-[#df6798] hover:bg-[#fff5f9]">
-              <Upload className="h-3.5 w-3.5" />
-              <span>{imageFile ? 'Change Photo' : 'Upload Photo *'}</span>
-              <input
-                type="file"
-                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                onChange={handleNewImagePick}
-                className="sr-only"
-              />
-            </label>
-          </div>
-
-          <div className="space-y-3">
-            {/* 2. Photo Title */}
-            <div>
-              <label
-                htmlFor="admin-new-photo-title"
-                className="mb-1 block text-xs font-semibold text-[#6a2c48]"
-              >
-                Photo Title
-              </label>
-              <input
-                id="admin-new-photo-title"
-                type="text"
-                maxLength={120}
-                value={titleDraft}
-                onChange={(e) => setTitleDraft(e.target.value)}
-                placeholder="e.g., Our First Meeting"
-                className="h-10 w-full rounded-xl border border-[#f0c5d6] bg-white px-3.5 text-sm text-[#4a2535] outline-none focus:border-[#c93b6b]"
-              />
-            </div>
-
-            {/* 3. Photo Description / Caption */}
-            <div>
-              <label
-                htmlFor="admin-new-photo-caption"
-                className="mb-1 block text-xs font-semibold text-[#6a2c48]"
-              >
-                Photo Description or Caption
-              </label>
-              <textarea
-                id="admin-new-photo-caption"
-                rows={2}
-                maxLength={500}
-                value={captionDraft}
-                onChange={(e) => setCaptionDraft(e.target.value)}
-                placeholder="Write a sweet memory or story behind this picture... 💕"
-                className="w-full resize-y rounded-xl border border-[#f0c5d6] bg-white p-3 text-sm text-[#4a2535] outline-none focus:border-[#c93b6b]"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* 4. Upload Music (Optional) + 5. Music Title + Audio Preview */}
-        <div className="rounded-2xl border border-[#f4dce6] bg-[#fffafd] p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 text-xs font-bold text-[#6a2c48]">
-              <Music2 className="h-3.5 w-3.5 text-[#c93b6b]" />
-              <span>Attach Song to This Photo (Optional)</span>
-            </span>
-            <div className="flex flex-wrap items-center gap-2">
-              {musicPreviewUrl ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => togglePreviewAudio('new', musicPreviewUrl)}
-                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-3 text-xs font-semibold text-white"
-                  >
-                    {previewPlayingKey === 'new' ? (
-                      <>
-                        <Pause className="h-3 w-3" />
-                        <span>Pause Preview</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="h-3 w-3" />
-                        <span>Preview Song</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={clearNewMusic}
-                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-[#f2c8d8] bg-white px-2.5 text-xs font-semibold text-[#8f5770] hover:text-[#b8295c]"
-                  >
-                    <X className="h-3 w-3" />
-                    <span>Remove</span>
-                  </button>
-                </>
-              ) : null}
-
-              <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[#f2c8d8] bg-white px-3 text-xs font-semibold text-[#b8295c] hover:border-[#df6798]">
-                <Upload className="h-3 w-3" />
-                <span>{musicFile ? 'Replace Song' : 'Upload Music'}</span>
-                <input
-                  type="file"
-                  accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac"
-                  onChange={handleNewMusicPick}
-                  className="sr-only"
-                />
-              </label>
-            </div>
-          </div>
-
-          {musicFile ? (
-            <div className="mt-3">
-              <label
-                htmlFor="admin-new-music-title"
-                className="mb-1 block text-[11px] font-semibold text-[#7f4e64]"
-              >
-                Music Title
-              </label>
-              <input
-                id="admin-new-music-title"
-                type="text"
-                maxLength={120}
-                value={musicTitleDraft}
-                onChange={(e) => setMusicTitleDraft(e.target.value)}
-                placeholder="Song title..."
-                className="h-9 w-full rounded-xl border border-[#f0c5d6] bg-white px-3 text-xs text-[#4a2535] outline-none focus:border-[#c93b6b]"
-              />
-            </div>
-          ) : (
-            <p className="mt-1.5 text-[11px] text-[#9c657d]">
-              Supports MP3, WAV, M4A, OGG, AAC. Leave empty to save photo without music.
-            </p>
-          )}
-        </div>
-
-        {formError ? (
-          <p className="text-xs font-semibold text-[#c93b6b]" role="alert">
-            {formError}
-          </p>
-        ) : null}
-
-        {/* 6. Save Photo Button */}
-        <div className="flex justify-end">
-          <button
-            type="button"
-            disabled={savingNew || !imageFile}
-            onClick={() => void handleSaveNewPhoto()}
-            className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-6 text-xs font-semibold text-white shadow-[0_6px_18px_rgba(201,59,107,0.28)] transition-transform hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Save className="h-3.5 w-3.5" />
-            <span>{savingNew ? 'Saving...' : 'Save Photo'}</span>
-          </button>
-        </div>
+      {/* Android-friendly 2-tab Switcher: Set Music on Existing Photos vs Add New Photo */}
+      <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-[#f2c8d8] bg-[#fff7fa] p-1.5">
+        <button
+          type="button"
+          onClick={() => {
+            hasUserSwitchedTabRef.current = true;
+            setSubTab('existing');
+          }}
+          className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${
+            subTab === 'existing'
+              ? 'bg-gradient-to-r from-[#df5382] to-[#c93b6b] text-white shadow-sm'
+              : 'text-[#7d3655] hover:text-[#b8295c]'
+          }`}
+        >
+          <Music2 className="h-3.5 w-3.5 shrink-0" />
+          <span>Set Music ({photos.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            hasUserSwitchedTabRef.current = true;
+            setSubTab('add');
+          }}
+          className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${
+            subTab === 'add'
+              ? 'bg-gradient-to-r from-[#df5382] to-[#c93b6b] text-white shadow-sm'
+              : 'text-[#7d3655] hover:text-[#b8295c]'
+          }`}
+        >
+          <Plus className="h-3.5 w-3.5 shrink-0" />
+          <span>Add New Photo</span>
+        </button>
       </div>
 
-      {/* Edit Existing Photo Panel */}
+      {/* Edit Existing Photo Panel (placed at top when active so it's immediately visible on Android!) */}
       {editingPhoto ? (
-        <div className="animate-pop-in space-y-4 rounded-2xl border-2 border-[#df6798] bg-[#fff8fb] p-4 shadow-md sm:p-5">
+        <div
+          ref={editSectionRef}
+          className="animate-pop-in space-y-4 rounded-2xl border-2 border-[#df6798] bg-[#fff8fb] p-4 shadow-md sm:p-5"
+        >
           <div className="flex items-center justify-between gap-2 border-b border-[#f4d6e2] pb-2.5">
             <h4 className="flex items-center gap-1.5 text-sm font-bold text-[#6a2c48]">
-              <Pencil className="h-3.5 w-3.5 text-[#c93b6b]" />
-              <span>Editing: {editingPhoto.title}</span>
+              <Music2 className="h-4 w-4 text-[#c93b6b]" />
+              <span>Set Photo &amp; Music: {editingPhoto.title}</span>
             </h4>
             <button
               type="button"
@@ -622,10 +555,10 @@ export function AdminPhotoManager({
                   {editRemoveMusic
                     ? 'Attached song will be removed'
                     : editNewMusicFile
-                      ? 'New song selected'
+                      ? 'New song ready to save'
                       : editingPhoto.hasMusic
                         ? 'Current attached song'
-                        : 'No song attached'}
+                        : 'No song attached yet'}
                 </span>
               </span>
 
@@ -652,20 +585,40 @@ export function AdminPhotoManager({
                   </button>
                 ) : null}
 
-                <label className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-[#f2c8d8] bg-[#fff5f9] px-3 text-[11px] font-semibold text-[#b8295c] hover:border-[#df6798]">
+                <label className="no-glass relative inline-flex h-8 cursor-pointer items-center gap-1 overflow-hidden rounded-full border border-[#f2c8d8] bg-[#fff5f9] px-3 text-[11px] font-semibold text-[#b8295c] hover:border-[#df6798]">
                   <Upload className="h-3 w-3" />
                   <span>
                     {editingPhoto.hasMusic || editNewMusicFile
-                      ? 'Replace Song'
-                      : 'Attach Song'}
+                      ? 'Upload New Song'
+                      : 'Upload Audio'}
                   </span>
                   <input
                     type="file"
-                    accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac"
+                    accept={AUDIO_FILE_ACCEPT}
                     onChange={handleEditMusicPick}
-                    className="sr-only"
+                    className="no-glass absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
                   />
                 </label>
+
+                <label className="no-glass relative inline-flex h-8 cursor-pointer items-center gap-1 overflow-hidden rounded-full border border-[#f2c8d8] bg-white px-2.5 text-[11px] font-semibold text-[#7d3655] hover:border-[#df6798]">
+                  <span>Browse Files</span>
+                  <input
+                    type="file"
+                    onChange={handleEditMusicPick}
+                    className="no-glass absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+                  />
+                </label>
+
+                {savedAppSongs.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowEditSavedPicker((prev) => !prev)}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-[#f2c8d8] bg-white px-3 text-[11px] font-semibold text-[#7d3655] hover:border-[#df6798]"
+                  >
+                    <Library className="h-3 w-3" />
+                    <span>Saved Songs ({savedAppSongs.length})</span>
+                  </button>
+                ) : null}
 
                 {(editingPhoto.hasMusic || editNewMusicFile) &&
                 !editRemoveMusic ? (
@@ -684,11 +637,36 @@ export function AdminPhotoManager({
                     className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-[#f2c8d8] bg-white px-2.5 text-[11px] font-semibold text-[#8f5770] hover:text-[#b8295c]"
                   >
                     <Trash2 className="h-3 w-3" />
-                    <span>Remove Song</span>
+                    <span>Remove</span>
                   </button>
                 ) : null}
               </div>
             </div>
+
+            {showEditSavedPicker && savedAppSongs.length > 0 ? (
+              <div className="mt-2.5 max-h-36 space-y-1 overflow-y-auto rounded-xl border border-[#f4dce6] bg-[#fffafd] p-2">
+                <p className="px-1 text-[11px] font-semibold text-[#8f5770]">
+                  Tap any saved song to attach to this photo:
+                </p>
+                {savedAppSongs.map((track) => (
+                  <button
+                    key={track.id}
+                    type="button"
+                    disabled={loadingSavedSong}
+                    onClick={() => void handlePickSavedSongForEdit(track)}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-transparent px-2.5 py-1.5 text-left text-xs font-medium text-[#5e2942] hover:border-[#f2c8d8] hover:bg-white"
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <Music2 className="h-3 w-3 shrink-0 text-[#c93b6b]" />
+                      <span className="truncate">{track.name}</span>
+                    </span>
+                    <span className="shrink-0 text-[11px] font-semibold text-[#c93b6b]">
+                      Use
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
 
             {!editRemoveMusic && (editingPhoto.hasMusic || editNewMusicFile) ? (
               <div className="mt-2.5">
@@ -735,24 +713,269 @@ export function AdminPhotoManager({
         </div>
       ) : null}
 
+      {/* Add New Photo With Music Form */}
+      {subTab === 'add' ? (
+      <div className="space-y-4 rounded-2xl border border-[#f3cde0] bg-gradient-to-br from-[#fff9fc] to-white p-4 shadow-sm sm:p-5">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#5e2942]">
+            <Plus className="h-4 w-4 text-[#c93b6b]" />
+            <span>Add New Photo</span>
+          </h3>
+          {imageFile || titleDraft || captionDraft || musicFile ? (
+            <button
+              type="button"
+              onClick={resetNewForm}
+              className="cursor-pointer text-xs font-semibold text-[#8f5770] hover:text-[#b8295c]"
+            >
+              Clear form
+            </button>
+          ) : null}
+        </div>
+
+        {/* 1. Upload Photo (Required) + Live Preview */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-[140px_1fr]">
+          <div className="space-y-2">
+            <div className="relative grid h-36 w-full place-items-center overflow-hidden rounded-2xl border-2 border-dashed border-[#eab4c9] bg-[#fff5f9]">
+              {imagePreviewUrl ? (
+                <img
+                  src={imagePreviewUrl}
+                  alt="Selected preview"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="px-2 text-center text-[11px] text-[#9c657d]">
+                  <ImagePlus className="mx-auto mb-1 h-6 w-6 text-[#c93b6b]" />
+                  <span>Photo Preview</span>
+                </div>
+              )}
+            </div>
+            <label className="no-glass relative flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 overflow-hidden rounded-full border border-[#f2c8d8] bg-white px-3 text-xs font-semibold text-[#b8295c] shadow-sm hover:border-[#df6798] hover:bg-[#fff5f9]">
+              <Upload className="h-3.5 w-3.5" />
+              <span>{imageFile ? 'Change Photo' : 'Upload Photo *'}</span>
+              <input
+                type="file"
+                accept={IMAGE_FILE_ACCEPT}
+                onChange={handleNewImagePick}
+                className="no-glass absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+              />
+            </label>
+          </div>
+
+          <div className="space-y-3">
+            {/* 2. Photo Title */}
+            <div>
+              <label
+                htmlFor="admin-new-photo-title"
+                className="mb-1 block text-xs font-semibold text-[#6a2c48]"
+              >
+                Photo Title
+              </label>
+              <input
+                id="admin-new-photo-title"
+                type="text"
+                maxLength={120}
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                placeholder="e.g., Our First Meeting"
+                className="h-10 w-full rounded-xl border border-[#f0c5d6] bg-white px-3.5 text-sm text-[#4a2535] outline-none focus:border-[#c93b6b]"
+              />
+            </div>
+
+            {/* 3. Photo Description / Caption */}
+            <div>
+              <label
+                htmlFor="admin-new-photo-caption"
+                className="mb-1 block text-xs font-semibold text-[#6a2c48]"
+              >
+                Photo Description or Caption
+              </label>
+              <textarea
+                id="admin-new-photo-caption"
+                rows={2}
+                maxLength={500}
+                value={captionDraft}
+                onChange={(e) => setCaptionDraft(e.target.value)}
+                placeholder="Write a sweet memory or story behind this picture... 💕"
+                className="w-full resize-y rounded-xl border border-[#f0c5d6] bg-white p-3 text-sm text-[#4a2535] outline-none focus:border-[#c93b6b]"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* 4. Upload Music (Optional) + 5. Music Title + Audio Preview + Saved Songs */}
+        <div className="rounded-2xl border border-[#f4dce6] bg-[#fffafd] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-bold text-[#6a2c48]">
+              <Music2 className="h-3.5 w-3.5 text-[#c93b6b]" />
+              <span>Attach Song to This Photo (Optional)</span>
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {musicPreviewUrl ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => togglePreviewAudio('new', musicPreviewUrl)}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-3 text-xs font-semibold text-white"
+                  >
+                    {previewPlayingKey === 'new' ? (
+                      <>
+                        <Pause className="h-3 w-3" />
+                        <span>Pause Preview</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-3 w-3" />
+                        <span>Preview Song</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearNewMusic}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-[#f2c8d8] bg-white px-2.5 text-xs font-semibold text-[#8f5770] hover:text-[#b8295c]"
+                  >
+                    <X className="h-3 w-3" />
+                    <span>Remove</span>
+                  </button>
+                </>
+              ) : null}
+
+              <label className="no-glass relative inline-flex h-8 cursor-pointer items-center gap-1.5 overflow-hidden rounded-full border border-[#f2c8d8] bg-white px-3 text-xs font-semibold text-[#b8295c] hover:border-[#df6798]">
+                <Upload className="h-3 w-3" />
+                <span>{musicFile ? 'Replace Song' : 'Upload Audio'}</span>
+                <input
+                  type="file"
+                  accept={AUDIO_FILE_ACCEPT}
+                  onChange={handleNewMusicPick}
+                  className="no-glass absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+                />
+              </label>
+
+              <label className="no-glass relative inline-flex h-8 cursor-pointer items-center gap-1 overflow-hidden rounded-full border border-[#f2c8d8] bg-white px-2.5 text-xs font-semibold text-[#7d3655] hover:border-[#df6798]">
+                <span>Browse Files</span>
+                <input
+                  type="file"
+                  onChange={handleNewMusicPick}
+                  className="no-glass absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+                />
+              </label>
+
+              {savedAppSongs.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setShowNewSavedPicker((prev) => !prev)}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-[#f2c8d8] bg-white px-3 text-xs font-semibold text-[#7d3655] hover:border-[#df6798]"
+                >
+                  <Library className="h-3 w-3" />
+                  <span>Saved Songs ({savedAppSongs.length})</span>
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          {showNewSavedPicker && savedAppSongs.length > 0 ? (
+            <div className="mt-2.5 max-h-36 space-y-1 overflow-y-auto rounded-xl border border-[#f4dce6] bg-white p-2">
+              <p className="px-1 text-[11px] font-semibold text-[#8f5770]">
+                Tap any saved song to attach:
+              </p>
+              {savedAppSongs.map((track) => (
+                <button
+                  key={track.id}
+                  type="button"
+                  disabled={loadingSavedSong}
+                  onClick={() => void handlePickSavedSongForNew(track)}
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-transparent px-2.5 py-1.5 text-left text-xs font-medium text-[#5e2942] hover:border-[#f2c8d8] hover:bg-[#fff5f9]"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Music2 className="h-3 w-3 shrink-0 text-[#c93b6b]" />
+                    <span className="truncate">{track.name}</span>
+                  </span>
+                  <span className="shrink-0 text-[11px] font-semibold text-[#c93b6b]">
+                    Use
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          {musicFile ? (
+            <div className="mt-3">
+              <label
+                htmlFor="admin-new-music-title"
+                className="mb-1 block text-[11px] font-semibold text-[#7f4e64]"
+              >
+                Music Title
+              </label>
+              <input
+                id="admin-new-music-title"
+                type="text"
+                maxLength={120}
+                value={musicTitleDraft}
+                onChange={(e) => setMusicTitleDraft(e.target.value)}
+                placeholder="Song title..."
+                className="h-9 w-full rounded-xl border border-[#f0c5d6] bg-white px-3 text-xs text-[#4a2535] outline-none focus:border-[#c93b6b]"
+              />
+            </div>
+          ) : (
+            <p className="mt-1.5 text-[11px] text-[#9c657d]">
+              Supports MP3, WAV, M4A, OGG, AAC. Leave empty to save photo without music.
+            </p>
+          )}
+        </div>
+
+        {formError ? (
+          <p className="text-xs font-semibold text-[#c93b6b]" role="alert">
+            {formError}
+          </p>
+        ) : null}
+
+        {/* 6. Save Photo Button */}
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={savingNew || !imageFile}
+            onClick={() => void handleSaveNewPhoto()}
+            className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-6 text-xs font-semibold text-white shadow-[0_6px_18px_rgba(201,59,107,0.28)] transition-transform hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Save className="h-3.5 w-3.5" />
+            <span>{savingNew ? 'Saving...' : 'Save Photo'}</span>
+          </button>
+        </div>
+      </div>
+      ) : null}
+
       {/* Uploaded Photos List */}
-      <div className="space-y-2.5 border-t border-[#f4d6e2] pt-4">
-        <h3 className="text-xs font-semibold tracking-wider text-[#9c657d] uppercase">
-          Manage Uploaded Photos ({photos.length})
-        </h3>
+      {subTab === 'existing' ? (
+      <div className="space-y-2.5 pt-1">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold tracking-wider text-[#9c657d] uppercase">
+            Uploaded Photos ({photos.length})
+          </h3>
+          <button
+            type="button"
+            onClick={() => {
+              hasUserSwitchedTabRef.current = true;
+              setSubTab('add');
+            }}
+            className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-[#b8295c] hover:underline"
+          >
+            <Plus className="h-3 w-3" />
+            <span>Add New</span>
+          </button>
+        </div>
 
         {loading ? (
           <p className="text-xs text-[#9c657d]">Loading saved photos...</p>
         ) : photos.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[#ebd0de] bg-[#fffafd] px-4 py-6 text-center text-xs text-[#9c657d]">
-            No photos uploaded yet. Use the form above to add a photo with or without a song!
+            No photos uploaded yet. Tap &ldquo;Add New Photo&rdquo; above to add a photo with or without a song!
           </div>
         ) : (
-          <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+          <div className="max-h-96 space-y-2 overflow-y-auto pr-1">
             {photos.map((photo) => (
               <div
                 key={photo.uid}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f2d8e3] bg-white p-2.5 shadow-xs"
+                className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#f2d8e3] bg-white p-2.5 shadow-xs"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-3">
                   <img
@@ -782,10 +1005,20 @@ export function AdminPhotoManager({
                   <button
                     type="button"
                     onClick={() => startEditingPhoto(photo)}
-                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-[#f2c8d8] bg-[#fff5f9] px-3 text-[11px] font-semibold text-[#7d3655] hover:border-[#df6798] hover:text-[#b8295c]"
+                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full bg-gradient-to-r from-[#fff1f6] to-[#ffe6f0] px-3 text-[11px] font-bold text-[#b8295c] ring-1 ring-[#f2c8d8] hover:ring-[#df6798]"
                   >
-                    <Pencil className="h-3 w-3" />
-                    <span>Edit</span>
+                    <Music2 className="h-3 w-3" />
+                    <span>{photo.hasMusic ? 'Change Song' : 'Set Music'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => startEditingPhoto(photo)}
+                    title="Edit photo title & note"
+                    aria-label={`Edit ${photo.title}`}
+                    className="grid h-8 w-8 cursor-pointer place-items-center rounded-full border border-[#f2c8d8] bg-white text-[#7d3655] hover:border-[#df6798] hover:text-[#b8295c]"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
                   </button>
 
                   {confirmDeleteUid === photo.uid ? (
@@ -813,6 +1046,7 @@ export function AdminPhotoManager({
           </div>
         )}
       </div>
+      ) : null}
     </div>
   );
 }

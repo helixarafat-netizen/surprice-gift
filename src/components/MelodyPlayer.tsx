@@ -295,15 +295,15 @@ export function MelodyPlayer({isAdmin, onOpenAdmin}: MelodyPlayerProps) {
             </button>
 
             {isAdmin ? (
-              <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-[#f2c8d8] bg-[#fff5f9] px-4 text-xs font-semibold text-[#8d3a5c] whitespace-nowrap transition-all hover:-translate-y-0.5 hover:border-[#df6798] hover:bg-[#ffe9f1] sm:text-sm">
+              <label className="no-glass relative inline-flex h-10 cursor-pointer items-center gap-2 overflow-hidden rounded-full border border-[#f2c8d8] bg-[#fff5f9] px-4 text-xs font-semibold text-[#8d3a5c] whitespace-nowrap transition-all hover:-translate-y-0.5 hover:border-[#df6798] hover:bg-[#ffe9f1] sm:text-sm">
                 <Upload className="h-4 w-4 shrink-0" />
                 <span>Upload BG Audio</span>
                 <input
                   type="file"
-                  accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac"
+                  accept="audio/*"
                   multiple
                   onChange={handleBackgroundFilePick}
-                  className="sr-only"
+                  className="no-glass absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
                 />
               </label>
             ) : (
@@ -496,15 +496,15 @@ export function MelodyPlayer({isAdmin, onOpenAdmin}: MelodyPlayerProps) {
             </button>
 
             {isAdmin ? (
-              <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[#f2c8d8] bg-[#fff5f9] px-3.5 text-xs font-semibold text-[#b8295c] hover:border-[#df6798] hover:bg-[#ffe9f1]">
+              <label className="no-glass relative inline-flex h-9 cursor-pointer items-center gap-1.5 overflow-hidden rounded-full border border-[#f2c8d8] bg-[#fff5f9] px-3.5 text-xs font-semibold text-[#b8295c] hover:border-[#df6798] hover:bg-[#ffe9f1]">
                 <Plus className="h-3.5 w-3.5" />
                 <span>Add Songs</span>
                 <input
                   type="file"
-                  accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac"
+                  accept="audio/*"
                   multiple
                   onChange={handlePlaylistFilePick}
-                  className="sr-only"
+                  className="no-glass absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
                 />
               </label>
             ) : (

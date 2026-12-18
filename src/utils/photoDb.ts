@@ -61,8 +61,12 @@ const ALLOWED_IMAGE_MIME = new Set([
   'image/png',
   'image/webp',
 ]);
-const ALLOWED_IMAGE_EXT = /\.(jpe?g|png|webp)$/i;
-const ALLOWED_AUDIO_EXT = /\.(mp3|wav|ogg|m4a|aac|flac|webm|opus)$/i;
+const ALLOWED_IMAGE_EXT = /\.(jpe?g|png|webp|heic|heif)$/i;
+const ALLOWED_AUDIO_EXT =
+  /\.(mp3|wav|ogg|m4a|aac|flac|webm|opus|3gp|amr|mp4|wma|mpga|m4b)$/i;
+
+export const IMAGE_FILE_ACCEPT = 'image/*';
+export const AUDIO_FILE_ACCEPT = 'audio/*';
 
 export function stripFileExtension(filename: string): string {
   return filename.replace(/\.[^/.]+$/, '').trim();
@@ -76,8 +80,11 @@ export function validateImageFile(file: File): string | null {
     return 'Photo is too large (max 25 MB).';
   }
   const type = (file.type || '').toLowerCase();
-  const validType = ALLOWED_IMAGE_MIME.has(type) || ALLOWED_IMAGE_EXT.test(file.name);
-  if (!validType) {
+  const hasKnownMime = ALLOWED_IMAGE_MIME.has(type) || type.startsWith('image/');
+  const hasKnownExt = ALLOWED_IMAGE_EXT.test(file.name);
+  const isAndroidExtensionless =
+    (!type || type === 'application/octet-stream') && !file.name.includes('.');
+  if (!hasKnownMime && !hasKnownExt && !isAndroidExtensionless) {
     return 'Unsupported image format. Please choose JPG, JPEG, PNG, or WEBP.';
   }
   return null;
@@ -92,19 +99,34 @@ export function validateAudioFile(file: File): string | null {
   }
   const type = (file.type || '').toLowerCase();
   const validExt = ALLOWED_AUDIO_EXT.test(file.name);
-  const validMime = type.startsWith('audio/');
-  if (!validMime && !validExt) {
+  const validMime =
+    type.startsWith('audio/') ||
+    type === 'video/mp4' ||
+    type === 'video/3gpp' ||
+    type === 'application/ogg';
+  const isAndroidOpaqueFile =
+    (!type || type === 'application/octet-stream') &&
+    (validExt || !file.name.includes('.'));
+
+  if (!validMime && !validExt && !isAndroidOpaqueFile) {
     return 'Unsupported audio format. Please choose MP3, WAV, M4A, OGG, AAC, or FLAC.';
   }
-  if (type && typeof document !== 'undefined') {
-    const tester = document.createElement('audio');
-    const canPlay = tester.canPlayType(type);
-    // Allow container formats browsers accept via extension even if MIME returns ''
-    if (!canPlay && !validExt) {
-      return 'This browser cannot play the selected audio format.';
-    }
-  }
   return null;
+}
+
+export async function trackToAudioFile(track: {
+  name: string;
+  mimeType: string;
+  url: string;
+}): Promise<File> {
+  const res = await fetch(track.url);
+  if (!res.ok) {
+    throw new Error('Could not load saved song audio.');
+  }
+  const blob = await res.blob();
+  const mime = track.mimeType || blob.type || 'audio/mpeg';
+  const safeName = track.name || 'saved-song.mp3';
+  return new File([blob], safeName, {type: mime});
 }
 
 export function createPhotoUid(): string {

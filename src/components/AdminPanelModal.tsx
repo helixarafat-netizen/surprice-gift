@@ -572,34 +572,34 @@ export function AdminPanelModal({
         ) : (
           /* Authenticated Admin Panel */
           <div className="mt-5">
-            {/* Segmented Tab Switcher */}
-            <div className="mb-5 flex items-center gap-1 overflow-x-auto rounded-2xl border border-[#f2c8d8] bg-[#fff7fa] p-1">
+            {/* Segmented Tab Switcher (wraps cleanly on Android mobile so all tabs stay visible) */}
+            <div className="mb-5 grid grid-cols-2 gap-1.5 rounded-2xl border border-[#f2c8d8] bg-[#fff7fa] p-1.5 sm:flex sm:flex-wrap sm:items-center">
               <button
                 type="button"
                 onClick={() => setActiveTab('controls')}
-                className={`flex-1 cursor-pointer rounded-xl px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                className={`cursor-pointer rounded-xl px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors sm:flex-1 ${
                   activeTab === 'controls'
                     ? 'bg-gradient-to-r from-[#df5382] to-[#c93b6b] text-white shadow-sm'
                     : 'text-[#7d3655] hover:text-[#b8295c]'
                 }`}
               >
-                Home, Music &amp; Gift
+                Home &amp; Music
               </button>
               <button
                 type="button"
                 onClick={() => setActiveTab('photos')}
-                className={`flex-1 cursor-pointer rounded-xl px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                className={`cursor-pointer rounded-xl px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors sm:flex-1 ${
                   activeTab === 'photos'
                     ? 'bg-gradient-to-r from-[#df5382] to-[#c93b6b] text-white shadow-sm'
                     : 'text-[#7d3655] hover:text-[#b8295c]'
                 }`}
               >
-                Photos &amp; Music
+                Photos &amp; Music 🎵
               </button>
               <button
                 type="button"
                 onClick={() => setActiveTab('questions')}
-                className={`flex-1 cursor-pointer rounded-xl px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                className={`cursor-pointer rounded-xl px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors sm:flex-1 ${
                   activeTab === 'questions'
                     ? 'bg-gradient-to-r from-[#df5382] to-[#c93b6b] text-white shadow-sm'
                     : 'text-[#7d3655] hover:text-[#b8295c]'
@@ -610,7 +610,7 @@ export function AdminPanelModal({
               <button
                 type="button"
                 onClick={() => setActiveTab('specialDays')}
-                className={`flex-1 cursor-pointer rounded-xl px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                className={`cursor-pointer rounded-xl px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors sm:flex-1 ${
                   activeTab === 'specialDays'
                     ? 'bg-gradient-to-r from-[#df5382] to-[#c93b6b] text-white shadow-sm'
                     : 'text-[#7d3655] hover:text-[#b8295c]'
@@ -623,7 +623,7 @@ export function AdminPanelModal({
               <button
                 type="button"
                 onClick={() => setActiveTab('security')}
-                className={`flex-1 cursor-pointer rounded-xl px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                className={`col-span-2 cursor-pointer rounded-xl px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors sm:col-span-1 sm:flex-1 ${
                   activeTab === 'security'
                     ? 'bg-gradient-to-r from-[#df5382] to-[#c93b6b] text-white shadow-sm'
                     : 'text-[#7d3655] hover:text-[#b8295c]'
@@ -710,6 +710,14 @@ export function AdminPanelModal({
                       <span>Diary</span>
                     </button>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('photos')}
+                    className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border border-[#efbcd0] bg-gradient-to-r from-[#fff3f8] to-[#fff8fb] px-4 py-2.5 text-xs font-bold text-[#b8295c] shadow-xs transition-colors hover:border-[#df6798]"
+                  >
+                    <Camera className="h-4 w-4 shrink-0" />
+                    <span>Upload Photo &amp; Set Music on Any Photo 🎵</span>
+                  </button>
                 </div>
 
                 {/* Section 1: Background Music List */}
@@ -749,15 +757,15 @@ export function AdminPanelModal({
                         )}
                       </button>
 
-                      <label className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-4 text-xs font-semibold text-white whitespace-nowrap shadow-sm transition-transform hover:-translate-y-0.5">
+                      <label className="no-glass relative inline-flex h-10 cursor-pointer items-center gap-1.5 overflow-hidden rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-4 text-xs font-semibold text-white whitespace-nowrap shadow-sm transition-transform hover:-translate-y-0.5">
                         <Upload className="h-3.5 w-3.5" />
                         <span>Add Background</span>
                         <input
                           type="file"
-                          accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac"
+                          accept="audio/*"
                           multiple
                           onChange={handleWelcomeAudioPick}
-                          className="sr-only"
+                          className="no-glass absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
                         />
                       </label>
                     </div>
@@ -895,15 +903,15 @@ export function AdminPanelModal({
                         <span>Open Studio</span>
                       </button>
 
-                      <label className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-4 text-xs font-semibold text-white whitespace-nowrap shadow-sm transition-transform hover:-translate-y-0.5">
+                      <label className="no-glass relative inline-flex h-10 cursor-pointer items-center gap-1.5 overflow-hidden rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-4 text-xs font-semibold text-white whitespace-nowrap shadow-sm transition-transform hover:-translate-y-0.5">
                         <Upload className="h-3.5 w-3.5" />
                         <span>Add Playlist Song</span>
                         <input
                           type="file"
-                          accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac"
+                          accept="audio/*"
                           multiple
                           onChange={handleMusicListPick}
-                          className="sr-only"
+                          className="no-glass absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
                         />
                       </label>
                     </div>
