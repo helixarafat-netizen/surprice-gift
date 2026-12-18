@@ -1,5 +1,6 @@
 import {useEffect, useState} from 'react';
 import {Heart, Lock, Pencil, Plus, Trash2, X} from 'lucide-react';
+import {APP_STATE_SYNCED_EVENT, pushSharedStatePatch} from '../utils/appSync';
 import {HoverText} from './HoverText';
 
 const LEGACY_STORAGE_KEY = 'sweetheartLetter';
@@ -98,6 +99,13 @@ export function LoveLetterSection({
 
   useEffect(() => {
     setLetters(loadSavedLetters());
+    const onRemoteState = () => {
+      setLetters(loadSavedLetters());
+    };
+    window.addEventListener(APP_STATE_SYNCED_EVENT, onRemoteState);
+    return () => {
+      window.removeEventListener(APP_STATE_SYNCED_EVENT, onRemoteState);
+    };
   }, []);
 
   const openSingleEditor = (item: LoveLetterItem) => {
@@ -107,7 +115,7 @@ export function LoveLetterSection({
     setEditSignature(item.signature);
   };
 
-  const handleSaveEdit = () => {
+  const handleSaveEdit = async () => {
     if (!editingLetter) return;
     const next = letters.map((item) =>
       item.id === editingLetter.id
@@ -123,10 +131,11 @@ export function LoveLetterSection({
     setLetters(next);
     persistLetters(next);
     setEditingLetter(null);
-    onToast('Letter updated 💌');
+    const sync = await pushSharedStatePatch({loveLetters: next});
+    onToast(sync.synced ? 'Letter updated on all devices 💌' : 'Letter updated 💌');
   };
 
-  const handleDeleteLetter = (id: string) => {
+  const handleDeleteLetter = async (id: string) => {
     if (letters.length <= 1) {
       onToast('Keep at least one love letter 💌');
       return;
@@ -134,7 +143,8 @@ export function LoveLetterSection({
     const next = letters.filter((item) => item.id !== id);
     setLetters(next);
     persistLetters(next);
-    onToast('Letter removed 💌');
+    const sync = await pushSharedStatePatch({loveLetters: next});
+    onToast(sync.synced ? 'Letter removed on all devices 💌' : 'Letter removed 💌');
   };
 
   const openBatchAddModal = () => {
@@ -159,7 +169,7 @@ export function LoveLetterSection({
     ]);
   };
 
-  const handleSaveBatchLetters = () => {
+  const handleSaveBatchLetters = async () => {
     const valid = newLettersDraft
       .filter((d) => d.body.trim().length > 0)
       .map((d, idx) => ({
@@ -178,10 +188,15 @@ export function LoveLetterSection({
     setLetters(next);
     persistLetters(next);
     setAddModalOpen(false);
+    const sync = await pushSharedStatePatch({loveLetters: next});
     onToast(
       valid.length === 1
-        ? 'New love letter added 💌'
-        : `${valid.length} love letters added together 💌`,
+        ? sync.synced
+          ? 'New love letter synced to all devices 💌'
+          : 'New love letter added 💌'
+        : sync.synced
+          ? `${valid.length} love letters synced to all devices 💌`
+          : `${valid.length} love letters added together 💌`,
     );
   };
 

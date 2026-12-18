@@ -27,15 +27,18 @@ export interface HomeScreenConfig {
   subtitle: string;
 }
 
-const ADMIN_HASH_KEY = 'sweetheartAdminPassHash_v2';
-const APP_PIN_KEY = 'sweetheartAppPin_v2';
+export interface WelcomeCelebrationConfig {
+  eyebrow: string;
+  heading: string;
+  subtitle: string;
+  buttonLabel: string;
+}
+
 const SECRET_GIFT_KEY = 'sweetheartSecretGiftMessage_v1';
 const SECRET_GIFT_CONFIG_KEY = 'sweetheartSecretGiftConfig_v1';
 const HOME_SCREEN_CONFIG_KEY = 'sweetheartHomeScreenConfig_v1';
+const WELCOME_CELEBRATION_CONFIG_KEY = 'sweetheartWelcomeCelebrationConfig_v1';
 const QUESTIONS_KEY = 'sweetheartQuestions_v1';
-
-export const DEFAULT_APP_PIN = '7890';
-export const DEFAULT_ADMIN_PASSWORD = 'araf&anisha147';
 
 export const DEFAULT_SECRET_GIFT_MESSAGE =
   'Anisha Phaki, you are my favourite person to make memories with. I hope this little corner makes you feel as special as you are. I love you, Lokki! 💗🌷✨';
@@ -56,9 +59,17 @@ export const DEFAULT_SECRET_GIFT_CONFIG: SecretGiftConfig = {
 
 export const DEFAULT_HOME_SCREEN_CONFIG: HomeScreenConfig = {
   eyebrow: 'A special little place',
-  heading: 'WELLCOME ANISHA PAKHI 💗',
+  heading: 'WELLCOME ANISHA MADAM 💗',
   subtitle:
     'Every picture holds a memory, every little moment means the world. Welcome to our tiny corner of happiness.',
+};
+
+export const DEFAULT_WELCOME_CELEBRATION_CONFIG: WelcomeCelebrationConfig = {
+  eyebrow: 'Secret Unlocked · I Love You Lokki',
+  heading: 'WELLCOME ANISHA MADAM 💗',
+  subtitle:
+    'Every picture holds a memory, every little moment means the world. Welcome to our tiny corner of happiness.',
+  buttonLabel: 'Enter Our World 💗',
 };
 
 export const DEFAULT_QUESTIONS: QuestionItem[] = [
@@ -106,79 +117,7 @@ export const DEFAULT_QUESTIONS: QuestionItem[] = [
   },
 ];
 
-async function sha256Hex(value: string): Promise<string> {
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const data = new TextEncoder().encode(`sweetheart-salt:${value}`);
-    const digest = await crypto.subtle.digest('SHA-256', data);
-    return Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-  }
-  let hash = 0;
-  for (let i = 0; i < value.length; i++) {
-    hash = (hash * 31 + value.charCodeAt(i)) | 0;
-  }
-  return `fallback-${hash}`;
-}
 
-export async function verifyAdminPassword(candidate: string): Promise<boolean> {
-  const candidateHash = await sha256Hex(candidate);
-  try {
-    const storedHash = localStorage.getItem(ADMIN_HASH_KEY);
-    if (!storedHash) {
-      const defaultHash = await sha256Hex(DEFAULT_ADMIN_PASSWORD);
-      return candidateHash === defaultHash;
-    }
-    return candidateHash === storedHash;
-  } catch {
-    return candidate === DEFAULT_ADMIN_PASSWORD;
-  }
-}
-
-export async function updateAdminPassword(
-  currentPassword: string,
-  nextPassword: string,
-): Promise<{ok: boolean; error?: string}> {
-  const valid = await verifyAdminPassword(currentPassword);
-  if (!valid) {
-    return {ok: false, error: 'Current admin password is incorrect.'};
-  }
-  if (nextPassword.trim().length < 4) {
-    return {
-      ok: false,
-      error: 'New password must be at least 4 characters.',
-    };
-  }
-  const nextHash = await sha256Hex(nextPassword);
-  try {
-    localStorage.setItem(ADMIN_HASH_KEY, nextHash);
-    return {ok: true};
-  } catch {
-    return {ok: false, error: 'Could not save password in this browser.'};
-  }
-}
-
-export function getAppPin(): string {
-  try {
-    const saved = localStorage.getItem(APP_PIN_KEY);
-    if (saved && /^\d{4}$/.test(saved)) return saved;
-  } catch {
-    // Ignore storage errors
-  }
-  return DEFAULT_APP_PIN;
-}
-
-export function setAppPin(nextPin: string): {ok: boolean; error?: string} {
-  if (!/^\d{4}$/.test(nextPin)) {
-    return {ok: false, error: 'App unlock PIN must be exactly 4 digits.'};
-  }
-  try {
-    localStorage.setItem(APP_PIN_KEY, nextPin);
-    return {ok: true};
-  } catch {
-    return {ok: false, error: 'Could not update PIN in this browser.'};
-  }
-}
 
 function normalizeGiftList(
   gifts: Partial<SecretGiftItem>[] | undefined,
@@ -330,6 +269,54 @@ export function saveHomeScreenConfig(
   };
   try {
     localStorage.setItem(HOME_SCREEN_CONFIG_KEY, JSON.stringify(cleaned));
+  } catch {
+    // Ignore storage errors
+  }
+  return cleaned;
+}
+
+export function getWelcomeCelebrationConfig(): WelcomeCelebrationConfig {
+  try {
+    const raw = localStorage.getItem(WELCOME_CELEBRATION_CONFIG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<WelcomeCelebrationConfig>;
+      return {
+        eyebrow:
+          parsed.eyebrow?.trim() || DEFAULT_WELCOME_CELEBRATION_CONFIG.eyebrow,
+        heading:
+          parsed.heading?.trim() || DEFAULT_WELCOME_CELEBRATION_CONFIG.heading,
+        subtitle:
+          parsed.subtitle?.trim() || DEFAULT_WELCOME_CELEBRATION_CONFIG.subtitle,
+        buttonLabel:
+          parsed.buttonLabel?.trim() ||
+          DEFAULT_WELCOME_CELEBRATION_CONFIG.buttonLabel,
+      };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return {...DEFAULT_WELCOME_CELEBRATION_CONFIG};
+}
+
+export function saveWelcomeCelebrationConfig(
+  config: WelcomeCelebrationConfig,
+): WelcomeCelebrationConfig {
+  const cleaned: WelcomeCelebrationConfig = {
+    eyebrow:
+      config.eyebrow.trim() || DEFAULT_WELCOME_CELEBRATION_CONFIG.eyebrow,
+    heading:
+      config.heading.trim() || DEFAULT_WELCOME_CELEBRATION_CONFIG.heading,
+    subtitle:
+      config.subtitle.trim() || DEFAULT_WELCOME_CELEBRATION_CONFIG.subtitle,
+    buttonLabel:
+      config.buttonLabel.trim() ||
+      DEFAULT_WELCOME_CELEBRATION_CONFIG.buttonLabel,
+  };
+  try {
+    localStorage.setItem(
+      WELCOME_CELEBRATION_CONFIG_KEY,
+      JSON.stringify(cleaned),
+    );
   } catch {
     // Ignore storage errors
   }

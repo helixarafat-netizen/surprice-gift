@@ -2,6 +2,7 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {HomeScreenConfig} from '../utils/adminAuth';
 import {getRelationshipStats, pad2} from '../utils/loveCalendar';
 import {BubuDuduDuo} from './BubuDudu';
+import {DraggableEmoji} from './DraggableEmoji';
 
 export type GiftPageId =
   | 'welcome'
@@ -74,33 +75,49 @@ export function HubPage({homeConfig, onBearHappy}: HubPageProps) {
     HAPPY_REACTIONS[(Math.max(1, tapCount) - 1) % HAPPY_REACTIONS.length];
 
   return (
-    <div className="animate-page-enter">
+    <div className="animate-page-enter w-full">
       {/* Editorial Hero Keepsake Banner with Stylish Romantic Typography */}
-      <section className="relative overflow-hidden rounded-[34px] border border-[#f2c4da] bg-gradient-to-br from-[#ffe0ee] via-[#fff5f9] to-[#f3e7ff] px-6 py-12 text-center shadow-[0_24px_60px_rgba(196,84,130,0.16)] transition-all duration-300 hover:border-[#eab1c7] hover:shadow-[0_30px_72px_rgba(196,84,130,0.22)] sm:px-12 sm:py-16">
-        <span
-          className="pointer-events-none absolute top-4 left-6 font-display text-7xl text-white/75 select-none sm:text-8xl"
+      <section className="relative mt-2 rounded-[28px] border border-[#f2c4da] bg-gradient-to-br from-[#ffe0ee] via-[#fff5f9] to-[#f3e7ff] px-5 py-10 text-center shadow-[0_22px_56px_rgba(196,84,130,0.16)] backdrop-blur-sm transition-all duration-300 hover:border-[#eab1c7] hover:shadow-[0_28px_68px_rgba(196,84,130,0.22)] sm:rounded-[34px] sm:px-10 sm:py-14 lg:py-16">
+        <div
+          className="pointer-events-none absolute inset-0 overflow-hidden rounded-[28px] sm:rounded-[34px]"
           aria-hidden="true"
         >
-          ♡
-        </span>
-        <span
-          className="pointer-events-none absolute right-7 bottom-2 font-display text-7xl text-white/75 select-none sm:text-8xl"
-          aria-hidden="true"
+          <div className="animate-love-orb absolute -top-16 -left-12 h-56 w-56 rounded-full bg-[#ffadd2]/35 blur-3xl sm:h-72 sm:w-72" />
+          <div
+            className="animate-love-orb absolute -right-12 -bottom-20 h-60 w-60 rounded-full bg-[#d8b4fe]/32 blur-3xl sm:h-80 sm:w-80"
+            style={{animationDelay: '-3.5s'}}
+          />
+        </div>
+        <DraggableEmoji
+          ariaLabel="Drag heart and release to float up"
+          className="pointer-events-none absolute top-3 left-4 z-20 sm:left-5"
+          buttonClassName="p-1 font-display text-5xl text-white/75 sm:text-7xl lg:text-8xl"
         >
           ♡
-        </span>
-        <span
-          className="animate-celebration-float pointer-events-none absolute top-7 right-8 text-2xl opacity-75 select-none sm:text-3xl"
-          aria-hidden="true"
+        </DraggableEmoji>
+        <DraggableEmoji
+          ariaLabel="Drag heart and release to float up"
+          className="pointer-events-none absolute right-4 bottom-1 z-20 sm:right-6"
+          buttonClassName="p-1 font-display text-5xl text-white/75 sm:text-7xl lg:text-8xl"
+        >
+          ♡
+        </DraggableEmoji>
+        <DraggableEmoji
+          ariaLabel="Drag sparkle emoji and release to float up"
+          className="pointer-events-none absolute top-5 right-5 z-20 sm:top-6 sm:right-7"
+          buttonClassName="grid h-10 w-10 place-items-center text-2xl opacity-85 sm:text-3xl"
+          idleClassName="animate-celebration-float"
         >
           ✨
-        </span>
-        <span
-          className="animate-celebration-float pointer-events-none absolute bottom-7 left-9 text-2xl opacity-70 select-none"
-          aria-hidden="true"
+        </DraggableEmoji>
+        <DraggableEmoji
+          ariaLabel="Drag flower emoji and release to float up"
+          className="pointer-events-none absolute bottom-5 left-5 z-20 sm:bottom-6 sm:left-8"
+          buttonClassName="grid h-10 w-10 place-items-center text-2xl opacity-85"
+          idleClassName="animate-celebration-float"
         >
           🌸
-        </span>
+        </DraggableEmoji>
 
         {/* Stylish Cursive Eyebrow with Ornamental Dividers */}
         <div className="relative flex items-center justify-center gap-3">
@@ -126,13 +143,17 @@ export function HubPage({homeConfig, onBearHappy}: HubPageProps) {
         </h1>
 
         {/* Decorative Heart Divider */}
-        <div
-          className="relative mx-auto mt-4 flex items-center justify-center gap-2 text-xs text-[#c95986]"
-          aria-hidden="true"
-        >
-          <span className="h-px w-10 bg-[#ebb6cc]" />
-          <span className="animate-beat text-sm">💗</span>
-          <span className="h-px w-10 bg-[#ebb6cc]" />
+        <div className="relative mx-auto mt-4 flex items-center justify-center gap-2 text-xs text-[#c95986]">
+          <span className="h-px w-10 bg-[#ebb6cc]" aria-hidden="true" />
+          <DraggableEmoji
+            ariaLabel="Drag pink heart emoji and release to float up"
+            className="pointer-events-none relative z-20"
+            buttonClassName="p-1 text-base"
+            idleClassName="animate-beat"
+          >
+            💗
+          </DraggableEmoji>
+          <span className="h-px w-10 bg-[#ebb6cc]" aria-hidden="true" />
         </div>
 
         {/* Frosted Romantic Keepsake Subtitle Card */}
@@ -203,7 +224,7 @@ export function HubPage({homeConfig, onBearHappy}: HubPageProps) {
               type="button"
               onClick={handleTouchBubuDudu}
               aria-label="Touch Bubu and Dudu to make them happy"
-              className={`group relative min-h-[48px] min-w-[48px] cursor-pointer rounded-[34px] p-1.5 transition-transform duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#c93b6b] ${
+              className={`group relative z-40 min-h-[48px] min-w-[48px] cursor-pointer rounded-[34px] p-1.5 transition-transform duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#c93b6b] ${
                 bearHappy
                   ? 'ring-4 ring-[#f59ec0]/60 shadow-[0_0_32px_rgba(224,72,126,0.34)]'
                   : 'hover:scale-[1.03]'

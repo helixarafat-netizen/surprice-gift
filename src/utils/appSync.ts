@@ -1,0 +1,482 @@
+import {
+  saveHomeScreenConfig,
+  saveQuestions,
+  saveSecretGiftConfig,
+  saveWelcomeCelebrationConfig,
+  type HomeScreenConfig,
+  type QuestionItem,
+  type SecretGiftConfig,
+  type WelcomeCelebrationConfig,
+} from './adminAuth';
+import {type DiaryPage, saveAllDiaryPages} from './diaryDb';
+import {
+  saveSpecialDaysSettings,
+  type SpecialDaysSettings,
+} from './loveCalendar';
+import {PHOTO_LIBRARY_CHANGED_EVENT} from './photoDb';
+
+export const APP_STATE_SYNCED_EVENT = 'sweetheart:app-state-synced';
+export const AUDIO_LIBRARY_SYNC_EVENT = 'sweetheart:audio-library-sync';
+export const PUSH_HISTORY_SYNC_EVENT = 'sweetheart:push-history-sync';
+
+const LETTERS_STORAGE_KEY = 'sweetheartLetters_v1';
+const LEGACY_LETTER_KEY = 'sweetheartLetter';
+
+export interface LoveLetterSyncItem {
+  id: string;
+  title: string;
+  body: string;
+  signature: string;
+}
+
+export interface SharedAppStatePayload {
+  version: number;
+  updatedAt: number;
+  homeConfig?: HomeScreenConfig;
+  welcomeCelebrationConfig?: WelcomeCelebrationConfig;
+  secretGiftConfig?: SecretGiftConfig;
+  questions?: QuestionItem[];
+  specialDaysSettings?: SpecialDaysSettings;
+  loveLetters?: LoveLetterSyncItem[];
+  diaryPages?: DiaryPage[];
+}
+
+export type SharedAppStatePatch = Partial<
+  Pick<
+    SharedAppStatePayload,
+    | 'homeConfig'
+    | 'welcomeCelebrationConfig'
+    | 'secretGiftConfig'
+    | 'questions'
+    | 'specialDaysSettings'
+    | 'loveLetters'
+    | 'diaryPages'
+  >
+>;
+
+let currentAdminToken = '';
+let lastKnownVersion = -1;
+
+export function getAdminToken(): string {
+  return currentAdminToken;
+}
+
+export function setAdminToken(token: string): void {
+  currentAdminToken = token;
+}
+
+export function clearAdminToken(): void {
+  currentAdminToken = '';
+}
+
+export function getAdminAuthHeaders(): Record<string, string> {
+  return currentAdminToken
+    ? {Authorization: `Bearer ${currentAdminToken}`}
+    : {};
+}
+
+function getAuthHeaders(): Record<string, string> {
+  return getAdminAuthHeaders();
+}
+
+export async function applyRemoteSharedState(
+  state: SharedAppStatePayload,
+): Promise<void> {
+  if (!state || typeof state !== 'object') return;
+  if (typeof state.version === 'number') {
+    if (state.version < lastKnownVersion) return;
+    lastKnownVersion = state.version;
+  }
+
+  let diaryChanged = false;
+  let lettersChanged = false;
+
+  if (state.homeConfig) {
+    saveHomeScreenConfig(state.homeConfig);
+  }
+  if (state.welcomeCelebrationConfig) {
+    saveWelcomeCelebrationConfig(state.welcomeCelebrationConfig);
+  }
+  if (state.secretGiftConfig) {
+    saveSecretGiftConfig(state.secretGiftConfig);
+  }
+  if (Array.isArray(state.questions) && state.questions.length > 0) {
+    saveQuestions(state.questions);
+  }
+  if (state.specialDaysSettings) {
+    saveSpecialDaysSettings(state.specialDaysSettings);
+  }
+  if (Array.isArray(state.loveLetters) && state.loveLetters.length > 0) {
+    try {
+      localStorage.setItem(
+        LETTERS_STORAGE_KEY,
+        JSON.stringify(state.loveLetters),
+      );
+      if (state.loveLetters[0]?.body) {
+        localStorage.setItem(LEGACY_LETTER_KEY, state.loveLetters[0].body);
+      }
+      lettersChanged = true;
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  if (Array.isArray(state.diaryPages) && state.diaryPages.length > 0) {
+    await saveAllDiaryPages(state.diaryPages);
+    diaryChanged = true;
+  }
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(APP_STATE_SYNCED_EVENT, {
+        detail: {
+          state,
+          diaryChanged,
+          lettersChanged,
+        },
+      }),
+    );
+  }
+}
+
+export async function fetchAndApplySharedState(): Promise<SharedAppStatePayload | null> {
+  try {
+    const res = await fetch('/api/app-state', {cache: 'no-store'});
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      ok?: boolean;
+      state?: SharedAppStatePayload;
+    };
+    if (!data?.ok || !data.state) return null;
+    await applyRemoteSharedState(data.state);
+    return data.state;
+  } catch {
+    return null;
+  }
+}
+
+export async function pushSharedStatePatch(
+  patch: SharedAppStatePatch,
+): Promise<{ok: boolean; synced: boolean; error?: string}> {
+  if (!currentAdminToken) {
+    return {ok: false, synced: false, error: 'Admin session not active.'};
+  }
+  try {
+    const res = await fetch('/api/app-state', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+      },
+      body: JSON.stringify(patch),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      state?: SharedAppStatePayload;
+      error?: string;
+    };
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        synced: false,
+        error: data?.error || 'Could not sync update to server.',
+      };
+    }
+    if (data.state && typeof data.state.version === 'number') {
+      lastKnownVersion = Math.max(lastKnownVersion, data.state.version);
+    }
+    return {ok: true, synced: true};
+  } catch {
+    return {
+      ok: false,
+      synced: false,
+      error: 'Saved locally — server unavailable right now.',
+    };
+  }
+}
+
+export async function checkAdminSetupStatus(): Promise<{
+  needsSetup: boolean;
+}> {
+  try {
+    const res = await fetch('/api/auth/admin/status', {cache: 'no-store'});
+    if (!res.ok) return {needsSetup: false};
+    const data = (await res.json()) as {needsSetup?: boolean};
+    return {needsSetup: Boolean(data?.needsSetup)};
+  } catch {
+    return {needsSetup: false};
+  }
+}
+
+export async function setupFirstRunAdmin(
+  password: string,
+  pin: string,
+): Promise<{ok: boolean; error?: string}> {
+  try {
+    const res = await fetch('/api/auth/admin/setup', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({password, pin}),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      token?: string;
+      error?: string;
+    };
+    if (!res.ok || !data?.ok || !data.token) {
+      return {ok: false, error: data?.error || 'Could not complete setup.'};
+    }
+    setAdminToken(data.token);
+    return {ok: true};
+  } catch {
+    return {ok: false, error: 'Server unavailable right now.'};
+  }
+}
+
+export async function loginAdminOnServer(
+  password: string,
+): Promise<{ok: boolean; offline?: boolean; error?: string}> {
+  try {
+    const res = await fetch('/api/auth/admin/login', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({password}),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      token?: string;
+      error?: string;
+    };
+    if (!res.ok || !data?.ok || !data.token) {
+      return {
+        ok: false,
+        error:
+          data?.error ||
+          (res.status === 429
+            ? 'Too many attempts. Please wait a few minutes and try again.'
+            : 'Wrong admin password.'),
+      };
+    }
+    setAdminToken(data.token);
+    return {ok: true};
+  } catch {
+    return {
+      ok: false,
+      offline: true,
+      error: 'Could not reach the server to verify your password.',
+    };
+  }
+}
+
+export async function logoutAdminOnServer(): Promise<void> {
+  const token = currentAdminToken;
+  clearAdminToken();
+  if (!token) return;
+  try {
+    await fetch('/api/auth/admin/logout', {
+      method: 'POST',
+      headers: {Authorization: `Bearer ${token}`},
+    });
+  } catch {
+    // Ignore network logout error
+  }
+}
+
+export async function verifyPinOnServer(
+  pin: string,
+): Promise<{ok: boolean; offline?: boolean; error?: string}> {
+  try {
+    const res = await fetch('/api/auth/verify-pin', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({pin}),
+    });
+    if (res.status === 429) {
+      const data = (await res.json().catch(() => ({}))) as {error?: string};
+      return {
+        ok: false,
+        error:
+          data?.error ||
+          'Too many wrong PIN attempts. Please wait a few minutes.',
+      };
+    }
+    if (!res.ok) {
+      return {
+        ok: false,
+        offline: true,
+        error: 'Unable to verify PIN right now. Please try again.',
+      };
+    }
+    const data = (await res.json()) as {ok?: boolean};
+    return {ok: Boolean(data?.ok)};
+  } catch {
+    return {
+      ok: false,
+      offline: true,
+      error: 'Connection error. Please check your internet and try again.',
+    };
+  }
+}
+
+export async function fetchPinFromServer(): Promise<string | null> {
+  if (!currentAdminToken) return null;
+  try {
+    const res = await fetch('/api/auth/pin', {
+      headers: getAuthHeaders(),
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {ok?: boolean; pin?: string};
+    return data?.ok && typeof data.pin === 'string' ? data.pin : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function updatePinOnServer(
+  pin: string,
+): Promise<{ok: boolean; offline?: boolean; error?: string}> {
+  if (!currentAdminToken) return {ok: false, offline: true};
+  try {
+    const res = await fetch('/api/auth/pin', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', ...getAuthHeaders()},
+      body: JSON.stringify({pin}),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+    };
+    if (!res.ok || !data?.ok) {
+      return {ok: false, error: data?.error || 'Could not update PIN.'};
+    }
+    return {ok: true};
+  } catch {
+    return {ok: false, offline: true};
+  }
+}
+
+export async function updateAdminPasswordOnServer(
+  currentPassword: string,
+  nextPassword: string,
+): Promise<{ok: boolean; offline?: boolean; error?: string}> {
+  if (!currentAdminToken) return {ok: false, offline: true};
+  try {
+    const res = await fetch('/api/auth/admin-password', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', ...getAuthHeaders()},
+      body: JSON.stringify({currentPassword, nextPassword}),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+    };
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        error: data?.error || 'Could not update password.',
+      };
+    }
+    return {ok: true};
+  } catch {
+    return {ok: false, offline: true};
+  }
+}
+
+export function startRealtimeSync(): () => void {
+  if (typeof window === 'undefined') {
+    return () => {};
+  }
+
+  let stopped = false;
+  let eventSource: EventSource | null = null;
+  let reconnectTimer: number | null = null;
+
+  const triggerPhotoRefresh = () => {
+    window.dispatchEvent(new Event(PHOTO_LIBRARY_CHANGED_EVENT));
+  };
+
+  const triggerAudioRefresh = () => {
+    window.dispatchEvent(new Event(AUDIO_LIBRARY_SYNC_EVENT));
+  };
+
+  const triggerPushHistoryRefresh = () => {
+    window.dispatchEvent(new Event(PUSH_HISTORY_SYNC_EVENT));
+  };
+
+  const connect = () => {
+    if (stopped || typeof EventSource === 'undefined') return;
+    try {
+      eventSource = new EventSource('/api/sync/stream');
+      eventSource.onmessage = (event) => {
+        try {
+          const payload = JSON.parse(event.data) as {
+            type?: string;
+            version?: number;
+            state?: SharedAppStatePayload;
+          };
+          if (payload.type === 'state') {
+            if (payload.state) {
+              void applyRemoteSharedState(payload.state);
+            } else {
+              void fetchAndApplySharedState();
+            }
+          } else if (payload.type === 'connected') {
+            if (
+              typeof payload.version === 'number' &&
+              payload.version > lastKnownVersion
+            ) {
+              void fetchAndApplySharedState();
+            }
+          } else if (payload.type === 'photos') {
+            triggerPhotoRefresh();
+          } else if (payload.type === 'audio') {
+            triggerAudioRefresh();
+          } else if (payload.type === 'push-history') {
+            triggerPushHistoryRefresh();
+          }
+        } catch {
+          // Ignore malformed SSE frames
+        }
+      };
+      eventSource.onerror = () => {
+        eventSource?.close();
+        eventSource = null;
+        if (!stopped && !reconnectTimer) {
+          reconnectTimer = window.setTimeout(() => {
+            reconnectTimer = null;
+            connect();
+          }, 3000);
+        }
+      };
+    } catch {
+      // EventSource unsupported or blocked
+    }
+  };
+
+  const syncAllOnFocus = () => {
+    if (document.visibilityState === 'visible') {
+      void fetchAndApplySharedState();
+      triggerPhotoRefresh();
+      triggerAudioRefresh();
+    }
+  };
+
+  // Initial fetch + live SSE subscription
+  void fetchAndApplySharedState();
+  connect();
+
+  window.addEventListener('online', syncAllOnFocus);
+  document.addEventListener('visibilitychange', syncAllOnFocus);
+
+  return () => {
+    stopped = true;
+    if (reconnectTimer) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    eventSource?.close();
+    eventSource = null;
+    window.removeEventListener('online', syncAllOnFocus);
+    document.removeEventListener('visibilitychange', syncAllOnFocus);
+  };
+}

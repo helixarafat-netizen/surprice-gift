@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import {AUDIO_LIBRARY_SYNC_EVENT} from '../utils/appSync';
 import {
   createTrackId,
   type MusicTrackItem,
@@ -327,39 +328,45 @@ export function MusicProvider({children}: {children: ReactNode}) {
     }
   }, [photoVolume]);
 
-  // Load both persisted audio libraries on boot (once at root)
+  // Load both persisted audio libraries on boot & refresh live on remote updates
   useEffect(() => {
     let active = true;
-    void Promise.all([
-      syncAndLoadMusicLibrary('welcome'),
-      syncAndLoadMusicLibrary('music'),
-    ]).then(([bgLib, plLib]) => {
-      const registerOrCleanup = (
-        tracks: MusicTrackItem[],
-        scope: 'welcome' | 'music',
-      ) => {
-        for (const t of tracks) {
-          if (t.isBlobUrl && t.url.startsWith('blob:')) {
-            if (active) {
-              blobUrlsRef.current.set(`${scope}:${t.id}`, t.url);
-            } else {
-              URL.revokeObjectURL(t.url);
+    const loadLibraries = () => {
+      void Promise.all([
+        syncAndLoadMusicLibrary('welcome'),
+        syncAndLoadMusicLibrary('music'),
+      ]).then(([bgLib, plLib]) => {
+        const registerOrCleanup = (
+          tracks: MusicTrackItem[],
+          scope: 'welcome' | 'music',
+        ) => {
+          for (const t of tracks) {
+            if (t.isBlobUrl && t.url.startsWith('blob:')) {
+              if (active) {
+                blobUrlsRef.current.set(`${scope}:${t.id}`, t.url);
+              } else {
+                URL.revokeObjectURL(t.url);
+              }
             }
           }
-        }
-      };
-      registerOrCleanup(bgLib.tracks, 'welcome');
-      registerOrCleanup(plLib.tracks, 'music');
+        };
+        registerOrCleanup(bgLib.tracks, 'welcome');
+        registerOrCleanup(plLib.tracks, 'music');
 
-      if (!active) return;
-      setBgTracks(bgLib.tracks);
-      setBgActiveTrackId(bgLib.activeTrackId);
-      setPlaylistTracks(plLib.tracks);
-      setPlaylistActiveTrackId(plLib.activeTrackId);
-    });
+        if (!active) return;
+        setBgTracks(bgLib.tracks);
+        setBgActiveTrackId(bgLib.activeTrackId);
+        setPlaylistTracks(plLib.tracks);
+        setPlaylistActiveTrackId(plLib.activeTrackId);
+      });
+    };
+
+    loadLibraries();
+    window.addEventListener(AUDIO_LIBRARY_SYNC_EVENT, loadLibraries);
 
     return () => {
       active = false;
+      window.removeEventListener(AUDIO_LIBRARY_SYNC_EVENT, loadLibraries);
     };
   }, []);
 

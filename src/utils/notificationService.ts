@@ -1,3 +1,4 @@
+import {getAdminAuthHeaders, getAdminToken} from './appSync';
 import {
   getDhakaNow,
   getMonthlyAnniversaryWish,
@@ -169,12 +170,15 @@ export async function deleteNotificationHistoryEntry(
   const next = getNotificationHistory().filter((entry) => entry.key !== key);
   writeNotificationHistory(next);
 
-  try {
-    await fetch(`/api/push/history/${encodeURIComponent(key)}`, {
-      method: 'DELETE',
-    });
-  } catch {
-    // Ignore when static hosting without backend
+  if (getAdminToken()) {
+    try {
+      await fetch(`/api/push/history/${encodeURIComponent(key)}`, {
+        method: 'DELETE',
+        headers: getAdminAuthHeaders(),
+      });
+    } catch {
+      // Ignore when static hosting without backend
+    }
   }
 
   return next;
@@ -186,12 +190,15 @@ export async function clearAllNotificationHistory(): Promise<void> {
   }
   writeNotificationHistory([]);
 
-  try {
-    await fetch('/api/push/history', {
-      method: 'DELETE',
-    });
-  } catch {
-    // Ignore when static hosting without backend
+  if (getAdminToken()) {
+    try {
+      await fetch('/api/push/history', {
+        method: 'DELETE',
+        headers: getAdminAuthHeaders(),
+      });
+    } catch {
+      // Ignore when static hosting without backend
+    }
   }
 }
 
@@ -200,8 +207,16 @@ export async function registerAppServiceWorker(): Promise<ServiceWorkerRegistrat
     return null;
   }
   try {
-    const reg = await navigator.serviceWorker.register('./sw.js');
-    return reg;
+    const existing = await navigator.serviceWorker.getRegistration();
+    if (existing) return existing;
+    if (import.meta.env.DEV) {
+      // Dev service worker is registered automatically by vite-plugin-pwa (dev-sw.js)
+      return await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1500)),
+      ]);
+    }
+    return await navigator.serviceWorker.register('./sw.js');
   } catch {
     return null;
   }
@@ -237,7 +252,7 @@ export async function getNotificationStatus(): Promise<NotificationStatusInfo> {
   let isSubscribedToPush = false;
   if (serviceWorkerSupported && pushManagerSupported) {
     try {
-      const reg = await navigator.serviceWorker.getRegistration('./sw.js');
+      const reg = await navigator.serviceWorker.getRegistration();
       const existingSub = await reg?.pushManager.getSubscription();
       isSubscribedToPush = Boolean(existingSub);
     } catch {
@@ -260,10 +275,14 @@ export async function getNotificationStatus(): Promise<NotificationStatusInfo> {
 export async function syncSettingsWithBackend(
   settings: SpecialDaysSettings,
 ): Promise<boolean> {
+  if (!getAdminToken()) return false;
   try {
     const res = await fetch('/api/push/settings', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAdminAuthHeaders(),
+      },
       body: JSON.stringify({
         enabled: settings.notificationsEnabled,
         notificationTime: settings.notificationTime,
@@ -369,7 +388,7 @@ export async function requestPermissionAndSubscribe(
 export async function unsubscribePush(): Promise<void> {
   try {
     if ('serviceWorker' in navigator) {
-      const reg = await navigator.serviceWorker.getRegistration('./sw.js');
+      const reg = await navigator.serviceWorker.getRegistration();
       const sub = await reg?.pushManager.getSubscription();
       if (sub) {
         await fetch('/api/push/unsubscribe', {
@@ -403,8 +422,8 @@ async function displayLocalNotification(
     try {
       await reg.showNotification(title, {
         body,
-        icon: './heart-icon.svg',
-        badge: './heart-icon.svg',
+        icon: '/pwa-192x192.png',
+        badge: '/pwa-192x192.png',
         tag,
         data: {url},
       });
@@ -417,7 +436,7 @@ async function displayLocalNotification(
   try {
     new Notification(title, {
       body,
-      icon: './heart-icon.svg',
+      icon: '/pwa-192x192.png',
       tag,
     });
     return 'web-notification';
@@ -463,12 +482,15 @@ export async function sendTestNotification(
   let sentViaPush = false;
   try {
     if ('serviceWorker' in navigator) {
-      const reg = await navigator.serviceWorker.getRegistration('./sw.js');
+      const reg = await navigator.serviceWorker.getRegistration();
       const sub = await reg?.pushManager.getSubscription();
-      if (sub) {
+      if (sub && getAdminToken()) {
         const res = await fetch('/api/push/test', {
           method: 'POST',
-          headers: {'Content-Type': 'application/json'},
+          headers: {
+            'Content-Type': 'application/json',
+            ...getAdminAuthHeaders(),
+          },
           body: JSON.stringify({
             type,
             title,

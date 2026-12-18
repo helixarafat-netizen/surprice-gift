@@ -6,23 +6,40 @@
 }
 
 @layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
   html {
+    width: 100%;
+    min-height: 100svh;
     font-family: var(--font-sans);
     color: #4a2535;
     background-color: #fff9fb;
-    overscroll-behavior-y: contain;
+    scroll-behavior: smooth;
+    overflow-x: hidden;
   }
 
   body {
     margin: 0;
-    min-height: 100vh;
+    width: 100%;
+    min-height: 100svh;
+    box-sizing: border-box;
+    overflow-x: hidden;
     background:
       radial-gradient(circle at 12% 12%, rgba(255, 214, 230, 0.55) 0%, transparent 42%),
       radial-gradient(circle at 88% 18%, rgba(253, 226, 216, 0.5) 0%, transparent 38%),
       radial-gradient(circle at 50% 88%, rgba(252, 215, 231, 0.45) 0%, transparent 48%),
       linear-gradient(155deg, #fffafb 0%, #fff1f6 52%, #fff8fa 100%);
     -webkit-font-smoothing: antialiased;
-    overscroll-behavior-y: contain;
+  }
+
+  #root {
+    width: 100%;
+    min-height: 100svh;
+    box-sizing: border-box;
   }
 }
 
@@ -727,6 +744,229 @@
   animation: starFall var(--dur, 1.9s) cubic-bezier(0.25, 0.46, 0.45, 0.94) var(--del, 0ms) both;
 }
 
+@keyframes emojiWigglePop {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+  18% {
+    transform: translate3d(-4px, -18px, 0) scale(1.42) rotate(-20deg);
+  }
+  38% {
+    transform: translate3d(6px, -8px, 0) scale(1.24) rotate(18deg);
+  }
+  58% {
+    transform: translate3d(-4px, -14px, 0) scale(1.22) rotate(-14deg);
+  }
+  78% {
+    transform: translate3d(3px, -4px, 0) scale(1.08) rotate(8deg);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+
+.animate-emoji-wiggle {
+  animation: emojiWigglePop 720ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes emojiFloatUp {
+  0% {
+    opacity: 1;
+    transform: translate3d(var(--float-start-x, 0px), var(--float-start-y, 0px), 0)
+      rotate(var(--float-rot, 0deg)) scale(1.2);
+  }
+  25% {
+    opacity: 0.96;
+    transform: translate3d(
+        calc(var(--float-start-x, 0px) + var(--float-sway, 20px)),
+        calc(var(--float-start-y, 0px) + var(--float-end-y, -900px) * 0.22),
+        0
+      )
+      rotate(9deg) scale(1.14);
+  }
+  55% {
+    opacity: 0.78;
+    transform: translate3d(
+        calc(var(--float-start-x, 0px) - var(--float-sway, 20px) * 0.75),
+        calc(var(--float-start-y, 0px) + var(--float-end-y, -900px) * 0.56),
+        0
+      )
+      rotate(-8deg) scale(1.04);
+  }
+  82% {
+    opacity: 0.36;
+    transform: translate3d(
+        calc(var(--float-start-x, 0px) + var(--float-sway, 20px) * 0.55),
+        calc(var(--float-start-y, 0px) + var(--float-end-y, -900px) * 0.84),
+        0
+      )
+      rotate(10deg) scale(0.95);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(
+        calc(var(--float-start-x, 0px) + var(--float-sway, 20px) * 0.2),
+        var(--float-end-y, -920px),
+        0
+      )
+      rotate(12deg) scale(0.88);
+  }
+}
+
+@keyframes emojiRespawn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.72);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes welcomeScreenEnter {
+  0% {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes loveNotifIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(-110%, 0, 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes loveNotifOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-110%, 0, 0) scale(0.95);
+  }
+}
+
+@keyframes loveNotifProgress {
+  0% {
+    transform: scaleX(1);
+  }
+  100% {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes notifHeartFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) scale(1.08);
+  }
+}
+
+@keyframes loveOrbFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(18px, -16px, 0) scale(1.08);
+    opacity: 0.78;
+  }
+}
+
+.animate-emoji-float-up {
+  animation: emojiFloatUp 4200ms cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+  will-change: transform, opacity;
+}
+
+.animate-emoji-respawn {
+  animation: emojiRespawn 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-welcome-screen-enter {
+  animation: welcomeScreenEnter 650ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-love-notif-in {
+  animation: loveNotifIn 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-love-notif-out {
+  animation: loveNotifOut 380ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.animate-notif-heart {
+  animation: notifHeartFloat 2.4s ease-in-out infinite;
+}
+
+.animate-love-orb {
+  animation: loveOrbFloat 9s ease-in-out infinite;
+}
+
+@keyframes qrHeartRise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.6);
+  }
+  25% {
+    opacity: 1;
+    transform: translate3d(calc(var(--qr-drift, 8px) * 0.4), -14px, 0) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--qr-drift, 8px), -48px, 0) scale(0.85);
+  }
+}
+
+.animate-qr-heart {
+  animation: qrHeartRise 1150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes welcomeEmojiRise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) rotate(var(--rise-rot, -8deg)) scale(0.86);
+  }
+  10% {
+    opacity: 0.92;
+  }
+  30% {
+    transform: translate3d(var(--rise-sway, 18px), -34dvh, 0)
+      rotate(calc(var(--rise-rot, -8deg) * -0.6)) scale(1);
+  }
+  58% {
+    transform: translate3d(calc(var(--rise-sway, 18px) * -0.8), -68dvh, 0)
+      rotate(var(--rise-rot, 10deg)) scale(1.06);
+  }
+  86% {
+    opacity: 0.85;
+    transform: translate3d(calc(var(--rise-sway, 18px) * 0.55), -102dvh, 0)
+      rotate(calc(var(--rise-rot, 10deg) * -0.7)) scale(0.98);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(calc(var(--rise-sway, 18px) * 0.15), -122dvh, 0)
+      rotate(var(--rise-rot, 8deg)) scale(0.9);
+  }
+}
+
+.animate-welcome-emoji-rise {
+  animation: welcomeEmojiRise var(--rise-dur, 17s) linear var(--rise-del, 0s) infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-beat,
   .animate-sticker,
@@ -754,12 +994,88 @@
   .animate-glide-a,
   .animate-glide-b,
   .animate-eq-bar,
-  .animate-star-fall {
+  .animate-star-fall,
+  .animate-emoji-wiggle,
+  .animate-emoji-float-up,
+  .animate-emoji-respawn,
+  .animate-welcome-screen-enter,
+  .animate-love-notif-in,
+  .animate-love-notif-out,
+  .animate-notif-heart,
+  .animate-love-orb,
+  .animate-qr-heart,
+  .animate-welcome-emoji-rise {
     animation: none !important;
   }
 
   .letter-paper,
   .polaroid-card {
     transition: none !important;
+  }
+}
+
+/* Per-page layout classes: smooth vertical scroll enabled on all pages, no horizontal overflow */
+.lock-page,
+.finger-page,
+.welcome-page,
+.home-page {
+  width: 100%;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  overflow-y: auto;
+  box-sizing: border-box;
+  scroll-behavior: smooth;
+  -webkit-overflow-scrolling: touch;
+}
+
+.fit-bears-scale {
+  transform-origin: center center;
+}
+
+@media (max-height: 760px) {
+  .fit-bears-scale {
+    transform: scale(0.84);
+    margin-top: -6px;
+    margin-bottom: -6px;
+  }
+
+  .hero-fit-card {
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+  }
+
+  .welcome-fit-card {
+    padding-top: 1rem;
+    padding-bottom: 1rem;
+  }
+}
+
+@media (max-height: 660px) {
+  .fit-bears-scale {
+    transform: scale(0.72);
+    margin-top: -12px;
+    margin-bottom: -12px;
+  }
+
+  .hero-fit-card {
+    padding-top: 0.55rem;
+    padding-bottom: 0.55rem;
+  }
+
+  .welcome-fit-card {
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+  }
+
+  .lock-fit-card {
+    padding-top: 1rem;
+    padding-bottom: 1rem;
+  }
+}
+
+@media (max-width: 390px) {
+  .hero-fit-card {
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
   }
 }

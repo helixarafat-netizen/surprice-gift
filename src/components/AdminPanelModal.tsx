@@ -29,20 +29,20 @@ import {
 import {
   DEFAULT_HOME_SCREEN_CONFIG,
   DEFAULT_SECRET_GIFT_CONFIG,
-  getAppPin,
+  DEFAULT_WELCOME_CELEBRATION_CONFIG,
   getHomeScreenConfig,
   getQuestions,
   getSecretGiftConfig,
+  getWelcomeCelebrationConfig,
   HomeScreenConfig,
   QuestionItem,
   resetQuestions,
   saveHomeScreenConfig,
   saveQuestions,
   saveSecretGiftConfig,
+  saveWelcomeCelebrationConfig,
   SecretGiftConfig,
-  setAppPin,
-  updateAdminPassword,
-  verifyAdminPassword,
+  WelcomeCelebrationConfig,
 } from '../utils/adminAuth';
 import {
   DEFAULT_SPECIAL_DAYS_SETTINGS,
@@ -52,6 +52,17 @@ import {
   type SpecialDayType,
 } from '../utils/loveCalendar';
 import {useMusic} from '../context/MusicContext';
+import {
+  APP_STATE_SYNCED_EVENT,
+  checkAdminSetupStatus,
+  fetchPinFromServer,
+  loginAdminOnServer,
+  PUSH_HISTORY_SYNC_EVENT,
+  pushSharedStatePatch,
+  setupFirstRunAdmin,
+  updateAdminPasswordOnServer,
+  updatePinOnServer,
+} from '../utils/appSync';
 import {
   clearAllNotificationHistory,
   deleteNotificationHistoryEntry,
@@ -74,6 +85,7 @@ interface AdminPanelModalProps {
   onLogout: () => void;
   onNavigate: (page: GiftPageId) => void;
   onHomeConfigUpdated: (nextConfig: HomeScreenConfig) => void;
+  onWelcomeConfigUpdated: (nextConfig: WelcomeCelebrationConfig) => void;
   onSecretGiftUpdated: (nextConfig: SecretGiftConfig) => void;
   onQuestionsUpdated: (nextQuestions: QuestionItem[]) => void;
   onSpecialDaysUpdated: (nextSettings: SpecialDaysSettings) => void;
@@ -90,6 +102,7 @@ export function AdminPanelModal({
   onLogout,
   onNavigate,
   onHomeConfigUpdated,
+  onWelcomeConfigUpdated,
   onSecretGiftUpdated,
   onQuestionsUpdated,
   onSpecialDaysUpdated,
@@ -114,11 +127,13 @@ export function AdminPanelModal({
     uploadPlaylistFiles,
     deletePlaylistTrack,
   } = useMusic();
-  // Login state
+  // Login / first-run setup state
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [verifying, setVerifying] = useState(false);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [setupPin, setSetupPin] = useState('');
 
   // Admin panel tabs
   const [activeTab, setActiveTab] = useState<
@@ -128,6 +143,11 @@ export function AdminPanelModal({
   // Home Screen Text editor
   const [homeDraft, setHomeDraft] = useState<HomeScreenConfig>(
     DEFAULT_HOME_SCREEN_CONFIG,
+  );
+
+  // Welcome Celebration (After Fingerprint) editor
+  const [welcomeDraft, setWelcomeDraft] = useState<WelcomeCelebrationConfig>(
+    DEFAULT_WELCOME_CELEBRATION_CONFIG,
   );
 
   // Secret Gift editor
@@ -185,26 +205,54 @@ export function AdminPanelModal({
     setShowConfirmPw(false);
     setShowPin(false);
     setHomeDraft(getHomeScreenConfig());
+    setWelcomeDraft(getWelcomeCelebrationConfig());
     setGiftDraft(getSecretGiftConfig());
     setQuestionsDraft(getQuestions());
     setSpecialDraft(getSpecialDaysSettings());
     setNewWishInput('');
-    setPinDraft(getAppPin());
+    setPinDraft('');
+    setSetupPin('');
     setActiveTab(initialTab);
     setNotifHistory(getNotificationHistory());
     if (isAdmin) {
+      setNeedsSetup(false);
+      void fetchPinFromServer().then((serverPin) => {
+        if (serverPin) setPinDraft(serverPin);
+      });
       void syncNotificationHistoryFromBackend().then((merged) => {
         setNotifHistory(merged);
+      });
+    } else {
+      void checkAdminSetupStatus().then((status) => {
+        setNeedsSetup(status.needsSetup);
       });
     }
   }, [open, isAdmin, initialTab]);
 
   useEffect(() => {
     const syncLocal = () => setNotifHistory(getNotificationHistory());
+    const syncRemoteHistory = () => {
+      void syncNotificationHistoryFromBackend().then((merged) => {
+        setNotifHistory(merged);
+      });
+    };
+    const syncRemoteDrafts = () => {
+      if (!open) return;
+      setHomeDraft(getHomeScreenConfig());
+      setWelcomeDraft(getWelcomeCelebrationConfig());
+      setGiftDraft(getSecretGiftConfig());
+      setQuestionsDraft(getQuestions());
+      setSpecialDraft(getSpecialDaysSettings());
+    };
     window.addEventListener(NOTIF_HISTORY_CHANGED_EVENT, syncLocal);
-    return () =>
+    window.addEventListener(PUSH_HISTORY_SYNC_EVENT, syncRemoteHistory);
+    window.addEventListener(APP_STATE_SYNCED_EVENT, syncRemoteDrafts);
+    return () => {
       window.removeEventListener(NOTIF_HISTORY_CHANGED_EVENT, syncLocal);
-  }, []);
+      window.removeEventListener(PUSH_HISTORY_SYNC_EVENT, syncRemoteHistory);
+      window.removeEventListener(APP_STATE_SYNCED_EVENT, syncRemoteDrafts);
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -214,17 +262,44 @@ export function AdminPanelModal({
       setLoginError('Please enter the admin password.');
       return;
     }
+    if (needsSetup) {
+      if (loginPassword.trim().length < 6) {
+        setLoginError('Choose an admin password with at least 6 characters.');
+        return;
+      }
+      if (!/^\d{4}$/.test(setupPin.trim())) {
+        setLoginError('Choose a 4-digit app unlock PIN.');
+        return;
+      }
+      setVerifying(true);
+      const setupRes = await setupFirstRunAdmin(loginPassword, setupPin.trim());
+      setVerifying(false);
+      if (!setupRes.ok) {
+        setLoginError(setupRes.error || 'Could not complete admin setup.');
+        return;
+      }
+      setNeedsSetup(false);
+      setLoginPassword('');
+      setSetupPin('');
+      setLoginError('');
+      onLoginSuccess();
+      onToast('Admin password & PIN saved securely 🔐');
+      return;
+    }
+
     setVerifying(true);
-    const ok = await verifyAdminPassword(loginPassword);
+    const serverRes = await loginAdminOnServer(loginPassword);
     setVerifying(false);
-    if (!ok) {
-      setLoginError('Wrong admin password. Please try again.');
+    if (!serverRes.ok) {
+      setLoginError(
+        serverRes.error || 'Wrong admin password. Please try again.',
+      );
       return;
     }
     setLoginPassword('');
     setLoginError('');
     onLoginSuccess();
-    onToast('Admin panel unlocked 🔐');
+    onToast('Admin panel unlocked · Cross-device sync active 🔐');
   };
 
   const handleWelcomeAudioPick = (e: ChangeEvent<HTMLInputElement>) => {
@@ -243,21 +318,57 @@ export function AdminPanelModal({
     }
   };
 
-  const handleSaveHome = () => {
+  const handleSaveHome = async () => {
     const saved = saveHomeScreenConfig(homeDraft);
     setHomeDraft(saved);
     onHomeConfigUpdated(saved);
-    onToast('Home screen text updated 💗');
+    const sync = await pushSharedStatePatch({homeConfig: saved});
+    onToast(
+      sync.synced
+        ? 'Home screen updated on all devices 💗'
+        : 'Home screen updated locally 💗',
+    );
   };
 
-  const handleResetHome = () => {
+  const handleResetHome = async () => {
     const saved = saveHomeScreenConfig(DEFAULT_HOME_SCREEN_CONFIG);
     setHomeDraft(saved);
     onHomeConfigUpdated(saved);
-    onToast('Home screen text reset to default 💗');
+    const sync = await pushSharedStatePatch({homeConfig: saved});
+    onToast(
+      sync.synced
+        ? 'Home screen reset on all devices 💗'
+        : 'Home screen text reset to default 💗',
+    );
   };
 
-  const handleSaveGift = () => {
+  const handleSaveWelcome = async () => {
+    const saved = saveWelcomeCelebrationConfig(welcomeDraft);
+    setWelcomeDraft(saved);
+    onWelcomeConfigUpdated(saved);
+    const sync = await pushSharedStatePatch({welcomeCelebrationConfig: saved});
+    onToast(
+      sync.synced
+        ? 'Welcome page updated on all devices 💗'
+        : 'Welcome page updated locally 💗',
+    );
+  };
+
+  const handleResetWelcome = async () => {
+    const saved = saveWelcomeCelebrationConfig(
+      DEFAULT_WELCOME_CELEBRATION_CONFIG,
+    );
+    setWelcomeDraft(saved);
+    onWelcomeConfigUpdated(saved);
+    const sync = await pushSharedStatePatch({welcomeCelebrationConfig: saved});
+    onToast(
+      sync.synced
+        ? 'Welcome page reset on all devices 💗'
+        : 'Welcome page reset to default 💗',
+    );
+  };
+
+  const handleSaveGift = async () => {
     const first = giftDraft.gifts[0];
     const saved = saveSecretGiftConfig({
       title: first?.title || giftDraft.title,
@@ -267,14 +378,24 @@ export function AdminPanelModal({
     });
     setGiftDraft(saved);
     onSecretGiftUpdated(saved);
-    onToast(`Saved ${saved.gifts.length} surprise gift(s) 🎁`);
+    const sync = await pushSharedStatePatch({secretGiftConfig: saved});
+    onToast(
+      sync.synced
+        ? `Saved ${saved.gifts.length} gift(s) on all devices 🎁`
+        : `Saved ${saved.gifts.length} surprise gift(s) locally 🎁`,
+    );
   };
 
-  const handleResetGift = () => {
+  const handleResetGift = async () => {
     const saved = saveSecretGiftConfig(DEFAULT_SECRET_GIFT_CONFIG);
     setGiftDraft(saved);
     onSecretGiftUpdated(saved);
-    onToast('Secret gifts reset to default 🎁');
+    const sync = await pushSharedStatePatch({secretGiftConfig: saved});
+    onToast(
+      sync.synced
+        ? 'Secret gifts reset on all devices 🎁'
+        : 'Secret gifts reset to default 🎁',
+    );
   };
 
   const handleAddGiftInAdmin = () => {
@@ -333,18 +454,28 @@ export function AdminPanelModal({
     );
   };
 
-  const handleSaveQuestions = () => {
+  const handleSaveQuestions = async () => {
     const saved = saveQuestions(questionsDraft);
     setQuestionsDraft(saved);
     onQuestionsUpdated(saved);
-    onToast('Questions updated 💞');
+    const sync = await pushSharedStatePatch({questions: saved});
+    onToast(
+      sync.synced
+        ? 'Questions updated on all devices 💞'
+        : 'Questions updated locally 💞',
+    );
   };
 
-  const handleResetQuestions = () => {
+  const handleResetQuestions = async () => {
     const defaults = resetQuestions();
     setQuestionsDraft(defaults);
     onQuestionsUpdated(defaults);
-    onToast('Questions reset to default 💞');
+    const sync = await pushSharedStatePatch({questions: defaults});
+    onToast(
+      sync.synced
+        ? 'Questions reset on all devices 💞'
+        : 'Questions reset to default 💞',
+    );
   };
 
   const handlePasswordChange = async (e: FormEvent) => {
@@ -354,31 +485,63 @@ export function AdminPanelModal({
       setPwMessage({type: 'err', text: 'New passwords do not match.'});
       return;
     }
-    const res = await updateAdminPassword(currentPw, newPw);
-    if (!res.ok) {
+    if (newPw.trim().length < 6) {
       setPwMessage({
         type: 'err',
-        text: res.error || 'Could not update password.',
+        text: 'New password must be at least 6 characters.',
+      });
+      return;
+    }
+    const serverRes = await updateAdminPasswordOnServer(currentPw, newPw);
+    if (!serverRes.ok) {
+      setPwMessage({
+        type: 'err',
+        text:
+          serverRes.error ||
+          (serverRes.offline
+            ? 'Server unavailable. Please try again when connected.'
+            : 'Could not update password.'),
       });
       return;
     }
     setCurrentPw('');
     setNewPw('');
     setConfirmPw('');
-    setPwMessage({type: 'ok', text: 'Admin password updated successfully.'});
-    onToast('Admin password updated 🔐');
+    setPwMessage({
+      type: 'ok',
+      text: 'Admin password updated for all devices.',
+    });
+    onToast('Admin password updated on all devices 🔐');
   };
 
-  const handlePinSave = (e: FormEvent) => {
+  const handlePinSave = async (e: FormEvent) => {
     e.preventDefault();
     setPinMessage(null);
-    const res = setAppPin(pinDraft.trim());
-    if (!res.ok) {
-      setPinMessage({type: 'err', text: res.error || 'Invalid PIN.'});
+    const cleanPin = pinDraft.trim();
+    if (!/^\d{4}$/.test(cleanPin)) {
+      setPinMessage({
+        type: 'err',
+        text: 'App unlock PIN must be exactly 4 digits.',
+      });
       return;
     }
-    setPinMessage({type: 'ok', text: 'App unlock PIN updated.'});
-    onToast('App PIN updated 🔑');
+    const serverRes = await updatePinOnServer(cleanPin);
+    if (!serverRes.ok) {
+      setPinMessage({
+        type: 'err',
+        text:
+          serverRes.error ||
+          (serverRes.offline
+            ? 'Server unavailable. Please try again when connected.'
+            : 'Could not sync PIN.'),
+      });
+      return;
+    }
+    setPinMessage({
+      type: 'ok',
+      text: 'App unlock PIN updated for all devices.',
+    });
+    onToast('App PIN updated on all devices 🔑');
   };
 
   const jumpToPage = (page: GiftPageId) => {
@@ -391,7 +554,12 @@ export function AdminPanelModal({
     setSpecialDraft(saved);
     onSpecialDaysUpdated(saved);
     await syncSettingsWithBackend(saved);
-    onToast('Birthday, Anniversary & Notification settings saved 💖');
+    const sync = await pushSharedStatePatch({specialDaysSettings: saved});
+    onToast(
+      sync.synced
+        ? 'Special Days & Notifications synced to all devices 💖'
+        : 'Birthday, Anniversary & Notification settings saved 💖',
+    );
   };
 
   const handleResetSpecialDays = async () => {
@@ -402,7 +570,12 @@ export function AdminPanelModal({
     setSpecialDraft(saved);
     onSpecialDaysUpdated(saved);
     await syncSettingsWithBackend(saved);
-    onToast('Special Days settings reset to defaults 💗');
+    const sync = await pushSharedStatePatch({specialDaysSettings: saved});
+    onToast(
+      sync.synced
+        ? 'Special Days reset on all devices 💗'
+        : 'Special Days settings reset to defaults 💗',
+    );
   };
 
   const handleAddWish = () => {
@@ -496,10 +669,12 @@ export function AdminPanelModal({
         </div>
 
         {!isAdmin ? (
-          /* Admin Login Form with Password Hide / Unhide */
+          /* Admin Login / First-Run Setup Form with Password Hide / Unhide */
           <form onSubmit={(e) => void handleLoginSubmit(e)} className="mt-5">
             <p className="text-sm leading-relaxed text-[#7f4e64]">
-              Only the admin can add, edit, or delete photos, music, questions, secret gift, love letters, and diary pages. Enter the admin password to unlock editing.
+              {needsSetup
+                ? 'First-time setup: create a strong admin password (at least 6 characters) and a 4-digit app unlock PIN. They are hashed and stored securely on the server.'
+                : 'Only the admin can add, edit, or delete photos, music, questions, secret gift, love letters, and diary pages. Enter the admin password to unlock editing.'}
             </p>
 
             <div className="mt-5">
@@ -507,7 +682,7 @@ export function AdminPanelModal({
                 htmlFor="admin-login-password"
                 className="mb-1.5 block text-xs font-semibold text-[#6a2c48]"
               >
-                Admin Password
+                {needsSetup ? 'Create Admin Password' : 'Admin Password'}
               </label>
 
               <div className="relative flex items-center">
@@ -520,7 +695,11 @@ export function AdminPanelModal({
                     setLoginError('');
                   }}
                   autoFocus
-                  placeholder="Enter admin password..."
+                  placeholder={
+                    needsSetup
+                      ? 'Choose a strong password...'
+                      : 'Enter admin password...'
+                  }
                   className="h-12 w-full rounded-2xl border border-[#f0c5d6] bg-[#fff8fb] pr-28 pl-4 text-sm text-[#4a2535] outline-none transition-colors focus:border-[#c93b6b] focus:bg-white"
                 />
                 <button
@@ -546,6 +725,30 @@ export function AdminPanelModal({
               </div>
             </div>
 
+            {needsSetup ? (
+              <div className="mt-4">
+                <label
+                  htmlFor="admin-setup-pin"
+                  className="mb-1.5 block text-xs font-semibold text-[#6a2c48]"
+                >
+                  Initial 4-Digit App Unlock PIN
+                </label>
+                <input
+                  id="admin-setup-pin"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={setupPin}
+                  onChange={(e) => {
+                    setSetupPin(e.target.value.replace(/\D/g, '').slice(0, 4));
+                    setLoginError('');
+                  }}
+                  placeholder="4 digits (e.g., 1234)"
+                  className="h-12 w-full rounded-2xl border border-[#f0c5d6] bg-[#fff8fb] px-4 text-sm text-[#4a2535] outline-none transition-colors focus:border-[#c93b6b] focus:bg-white"
+                />
+              </div>
+            ) : null}
+
             {loginError ? (
               <p className="mt-3 text-xs font-medium text-[#c93b6b]" role="alert">
                 {loginError}
@@ -565,7 +768,11 @@ export function AdminPanelModal({
                 disabled={verifying}
                 className="h-10 cursor-pointer rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-6 text-sm font-semibold text-white shadow-[0_6px_18px_rgba(201,59,107,0.28)] transition-transform hover:-translate-y-0.5 disabled:opacity-60"
               >
-                {verifying ? 'Checking...' : 'Unlock Admin'}
+                {verifying
+                  ? 'Checking...'
+                  : needsSetup
+                    ? 'Save & Unlock Admin'
+                    : 'Unlock Admin'}
               </button>
             </div>
           </form>
@@ -1068,6 +1275,123 @@ export function AdminPanelModal({
                       className="h-9 cursor-pointer rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-5 text-xs font-semibold text-white shadow-sm transition-transform hover:-translate-y-0.5"
                     >
                       Save Home Text
+                    </button>
+                  </div>
+                </div>
+
+                {/* Welcome Page (After Fingerprint) Editor */}
+                <div className="space-y-3 border-t border-[#f4d6e2] pt-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#5e2942]">
+                      <Sparkles className="h-4 w-4 text-[#c93b6b]" />
+                      <span>Welcome Page (After Fingerprint)</span>
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={handleResetWelcome}
+                      className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-[#8f5770] hover:text-[#b8295c]"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Reset</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="admin-welcome-eyebrow"
+                        className="mb-1 block text-xs font-medium text-[#7f4e64]"
+                      >
+                        Top Small Line
+                      </label>
+                      <input
+                        id="admin-welcome-eyebrow"
+                        type="text"
+                        maxLength={100}
+                        value={welcomeDraft.eyebrow}
+                        onChange={(e) =>
+                          setWelcomeDraft((prev) => ({
+                            ...prev,
+                            eyebrow: e.target.value,
+                          }))
+                        }
+                        className="h-10 w-full rounded-xl border border-[#f0c5d6] bg-[#fff8fb] px-3.5 text-sm text-[#4a2535] outline-none focus:border-[#c93b6b] focus:bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="admin-welcome-heading"
+                        className="mb-1 block text-xs font-medium text-[#7f4e64]"
+                      >
+                        Main Welcome Title
+                      </label>
+                      <input
+                        id="admin-welcome-heading"
+                        type="text"
+                        maxLength={120}
+                        value={welcomeDraft.heading}
+                        onChange={(e) =>
+                          setWelcomeDraft((prev) => ({
+                            ...prev,
+                            heading: e.target.value,
+                          }))
+                        }
+                        className="h-10 w-full rounded-xl border border-[#f0c5d6] bg-[#fff8fb] px-3.5 text-sm text-[#4a2535] outline-none focus:border-[#c93b6b] focus:bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="admin-welcome-subtitle"
+                      className="mb-1 block text-xs font-medium text-[#7f4e64]"
+                    >
+                      Welcome Message
+                    </label>
+                    <textarea
+                      id="admin-welcome-subtitle"
+                      rows={3}
+                      maxLength={500}
+                      value={welcomeDraft.subtitle}
+                      onChange={(e) =>
+                        setWelcomeDraft((prev) => ({
+                          ...prev,
+                          subtitle: e.target.value,
+                        }))
+                      }
+                      className="w-full resize-y rounded-2xl border border-[#f0c5d6] bg-[#fff8fb] p-3 text-sm text-[#4a2535] outline-none focus:border-[#c93b6b] focus:bg-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="admin-welcome-button"
+                      className="mb-1 block text-xs font-medium text-[#7f4e64]"
+                    >
+                      Enter Button Text
+                    </label>
+                    <input
+                      id="admin-welcome-button"
+                      type="text"
+                      maxLength={60}
+                      value={welcomeDraft.buttonLabel}
+                      onChange={(e) =>
+                        setWelcomeDraft((prev) => ({
+                          ...prev,
+                          buttonLabel: e.target.value,
+                        }))
+                      }
+                      className="h-10 w-full rounded-xl border border-[#f0c5d6] bg-[#fff8fb] px-3.5 text-sm text-[#4a2535] outline-none focus:border-[#c93b6b] focus:bg-white"
+                    />
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleSaveWelcome}
+                      className="h-9 cursor-pointer rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-5 text-xs font-semibold text-white shadow-sm transition-transform hover:-translate-y-0.5"
+                    >
+                      Save Welcome Page
                     </button>
                   </div>
                 </div>

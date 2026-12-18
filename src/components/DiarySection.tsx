@@ -9,6 +9,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
+import {APP_STATE_SYNCED_EVENT, pushSharedStatePatch} from '../utils/appSync';
 import {
   buildNewDiaryPage,
   DiaryPage,
@@ -39,7 +40,12 @@ export function DiarySection({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const saveTimerRef = useRef<number | null>(null);
   const pendingSavePageRef = useRef<DiaryPage | null>(null);
+  const pagesRef = useRef<DiaryPage[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    pagesRef.current = pages;
+  }, [pages]);
 
   const flushPendingSave = useCallback(() => {
     if (saveTimerRef.current) {
@@ -49,7 +55,11 @@ export function DiarySection({
     const pending = pendingSavePageRef.current;
     if (pending) {
       pendingSavePageRef.current = null;
+      const latestPages = pagesRef.current.some((p) => p.id === pending.id)
+        ? pagesRef.current.map((p) => (p.id === pending.id ? pending : p))
+        : [...pagesRef.current, pending];
       void saveDiaryPage(pending);
+      void pushSharedStatePatch({diaryPages: latestPages});
     }
   }, []);
 
@@ -66,10 +76,23 @@ export function DiarySection({
         flushPendingSave();
       }
     };
+    const onRemoteState = (event: Event) => {
+      const detail = (event as CustomEvent<{diaryChanged?: boolean}>).detail;
+      if (!detail?.diaryChanged || pendingSavePageRef.current) return;
+      void loadDiaryPages().then((loaded) => {
+        if (!active || pendingSavePageRef.current) return;
+        setPages(loaded);
+        setCurrentPageNum((prev) =>
+          Math.max(1, Math.min(loaded.length, prev)),
+        );
+      });
+    };
+    window.addEventListener(APP_STATE_SYNCED_EVENT, onRemoteState);
     window.addEventListener('pagehide', flushPendingSave);
     document.addEventListener('visibilitychange', onHide);
     return () => {
       active = false;
+      window.removeEventListener(APP_STATE_SYNCED_EVENT, onRemoteState);
       window.removeEventListener('pagehide', flushPendingSave);
       document.removeEventListener('visibilitychange', onHide);
       flushPendingSave();
@@ -89,7 +112,7 @@ export function DiarySection({
     return activePage.content.trim().split(/\s+/).length;
   }, [activePage?.content]);
 
-  const persistPageSoon = useCallback((updatedPage: DiaryPage) => {
+  const persistPageSoon = useCallback((updatedPage: DiaryPage, nextPages: DiaryPage[]) => {
     setSaveState('saving');
     pendingSavePageRef.current = updatedPage;
     if (saveTimerRef.current) {
@@ -99,7 +122,10 @@ export function DiarySection({
       saveTimerRef.current = null;
       const pending = pendingSavePageRef.current;
       pendingSavePageRef.current = null;
-      void saveDiaryPage(pending ?? updatedPage).then(() => {
+      void Promise.all([
+        saveDiaryPage(pending ?? updatedPage),
+        pushSharedStatePatch({diaryPages: nextPages}),
+      ]).then(() => {
         setSaveState('saved');
       });
     }, 320);
@@ -113,10 +139,11 @@ export function DiarySection({
         [field]: value,
         updatedAt: Date.now(),
       };
-      setPages((prev) =>
-        prev.map((p) => (p.id === updated.id ? updated : p)),
+      const nextPages = pagesRef.current.map((p) =>
+        p.id === updated.id ? updated : p,
       );
-      persistPageSoon(updated);
+      setPages(nextPages);
+      persistPageSoon(updated, nextPages);
     },
     [isAdmin, activePage, persistPageSoon],
   );
@@ -132,6 +159,7 @@ export function DiarySection({
     setShowIndex(false);
     setSaveState('saving');
     await saveDiaryPage(newPage);
+    await pushSharedStatePatch({diaryPages: nextPages});
     setSaveState('saved');
     onToast(`Opened Page ${nextNumber} 📖`);
     window.setTimeout(() => {
@@ -173,6 +201,7 @@ export function DiarySection({
       setPages([cleared]);
       setConfirmDelete(false);
       await saveAllDiaryPages([cleared]);
+      await pushSharedStatePatch({diaryPages: [cleared]});
       onToast('Page 1 cleared 🎀');
       return;
     }
@@ -186,6 +215,7 @@ export function DiarySection({
     setCurrentPageNum(nextNum);
     setConfirmDelete(false);
     await saveAllDiaryPages(filtered);
+    await pushSharedStatePatch({diaryPages: filtered});
     onToast(`Removed page · Now on Page ${nextNum}`);
   }, [isAdmin, activePage, pages, currentPageNum, onToast]);
 

@@ -1,3 +1,4 @@
+import {getAdminAuthHeaders, getAdminToken} from './appSync';
 import {readBlobAsArrayBuffer} from './photoDb';
 
 export type AudioLibraryScope = 'music' | 'welcome';
@@ -262,17 +263,27 @@ async function uploadBufferInChunks(
         'Content-Type': 'application/octet-stream',
         'x-upload-id': uploadId,
         'x-chunk-index': String(i),
+        ...getAdminAuthHeaders(),
       },
       body: buffer.slice(start, end),
     });
     if (!chunkRes.ok) {
-      return {ok: false, error: 'Audio upload chunk failed.'};
+      return {
+        ok: false,
+        error:
+          chunkRes.status === 401
+            ? 'Please unlock the Admin Panel first.'
+            : 'Audio upload chunk failed.',
+      };
     }
   }
 
   const commitRes = await fetch('/api/upload/commit', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAdminAuthHeaders(),
+    },
     body: JSON.stringify({
       target: 'library-audio',
       uploadId,
@@ -316,6 +327,7 @@ async function uploadBufferToServer(
         'x-audio-name': encodeURIComponent(name.slice(0, 120)),
         'x-audio-type': safeMime,
         'x-audio-scope': scope,
+        ...getAdminAuthHeaders(),
       },
       body: buf ?? buffer,
     });
@@ -398,10 +410,14 @@ export async function setActiveAudioTrack(
   scope: AudioLibraryScope = 'music',
 ): Promise<void> {
   writeLocalActiveTrackId(trackId, scope);
+  if (!getAdminToken()) return;
   try {
     await fetch(`/api/audio/active?scope=${encodeURIComponent(scope)}`, {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAdminAuthHeaders(),
+      },
       body: JSON.stringify({trackId, scope}),
     });
   } catch {
@@ -414,11 +430,13 @@ export async function removeAudioTrackFromLibrary(
   scope: AudioLibraryScope = 'music',
 ): Promise<void> {
   await deletePlaylistRecord(trackId, scope);
+  if (!getAdminToken()) return;
   try {
     await fetch(
       `/api/audio/${encodeURIComponent(trackId)}?scope=${encodeURIComponent(scope)}`,
       {
         method: 'DELETE',
+        headers: getAdminAuthHeaders(),
       },
     );
   } catch {
@@ -506,26 +524,28 @@ export async function syncAndLoadMusicLibrary(
             ? storedActive
             : (localItems[0]?.id ?? null);
 
-        void (async () => {
-          for (const rec of localRecords) {
-            const buf =
-              rec.data instanceof ArrayBuffer
-                ? rec.data
-                : rec.blob
-                  ? await rec.blob.arrayBuffer()
-                  : null;
-            if (buf && buf.byteLength > 0) {
-              await uploadBufferToServer(
-                rec.id,
-                buf,
-                rec.name,
-                rec.type,
-                scope,
-              );
+        if (getAdminToken()) {
+          void (async () => {
+            for (const rec of localRecords) {
+              const buf =
+                rec.data instanceof ArrayBuffer
+                  ? rec.data
+                  : rec.blob
+                    ? await rec.blob.arrayBuffer()
+                    : null;
+              if (buf && buf.byteLength > 0) {
+                await uploadBufferToServer(
+                  rec.id,
+                  buf,
+                  rec.name,
+                  rec.type,
+                  scope,
+                );
+              }
             }
-          }
-          await setActiveAudioTrack(activeId, scope);
-        })();
+            await setActiveAudioTrack(activeId, scope);
+          })();
+        }
 
         return {tracks: localItems, activeTrackId: activeId};
       }

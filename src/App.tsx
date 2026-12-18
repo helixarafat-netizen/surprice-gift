@@ -27,7 +27,9 @@ import {LoveLetterSection} from './components/LoveLetterSection';
 import {MelodyPlayer} from './components/MelodyPlayer';
 import {MemoriesGallery} from './components/MemoriesGallery';
 import {MusicSettingsModal} from './components/MusicSettingsPanel';
+import {OfflineIndicator} from './components/OfflineIndicator';
 import {PianoGame} from './components/PianoGame';
+import {PWAInstallButton} from './components/PWAInstallButton';
 import {PuzzleGame} from './components/PuzzleGame';
 import {SecretGiftSection} from './components/ReasonsAndGift';
 import {SagaGame} from './components/SagaGame';
@@ -42,9 +44,11 @@ import {
   getHomeScreenConfig,
   getQuestions,
   getSecretGiftConfig,
+  getWelcomeCelebrationConfig,
   HomeScreenConfig,
   QuestionItem,
   SecretGiftConfig,
+  WelcomeCelebrationConfig,
 } from './utils/adminAuth';
 import {
   getDhakaNow,
@@ -55,6 +59,12 @@ import {
   SpecialDaysSettings,
   SpecialDayType,
 } from './utils/loveCalendar';
+import {
+  APP_STATE_SYNCED_EVENT,
+  logoutAdminOnServer,
+  pushSharedStatePatch,
+  startRealtimeSync,
+} from './utils/appSync';
 import {
   checkAndTriggerDueSpecialDayNotification,
   registerAppServiceWorker,
@@ -87,6 +97,7 @@ export default function App() {
   const [starBurstKey, setStarBurstKey] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const pageScrollRef = useRef<HTMLDivElement | null>(null);
 
   // Admin access state (read-only for everyone until admin logs in)
   const [isAdmin, setIsAdmin] = useState(false);
@@ -98,6 +109,9 @@ export default function App() {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [homeConfig, setHomeConfig] = useState<HomeScreenConfig>(() =>
     getHomeScreenConfig(),
+  );
+  const [welcomeConfig, setWelcomeConfig] = useState<WelcomeCelebrationConfig>(
+    () => getWelcomeCelebrationConfig(),
   );
   const [secretGiftConfig, setSecretGiftConfig] = useState<SecretGiftConfig>(
     () => getSecretGiftConfig(),
@@ -150,10 +164,21 @@ export default function App() {
     return () => registerNotifier(null);
   }, [registerNotifier, showToast]);
 
-  // Register Service Worker on boot & clean up toast timer on unmount
+  // Register Service Worker & start real-time cross-device sync on boot
   useEffect(() => {
     void registerAppServiceWorker();
+    const stopSync = startRealtimeSync();
+    const handleRemoteState = () => {
+      setHomeConfig(getHomeScreenConfig());
+      setWelcomeConfig(getWelcomeCelebrationConfig());
+      setSecretGiftConfig(getSecretGiftConfig());
+      setQuestions(getQuestions());
+      setSpecialDaysSettings(getSpecialDaysSettings());
+    };
+    window.addEventListener(APP_STATE_SYNCED_EVENT, handleRemoteState);
     return () => {
+      stopSync();
+      window.removeEventListener(APP_STATE_SYNCED_EVENT, handleRemoteState);
       if (toastTimerRef.current) {
         window.clearTimeout(toastTimerRef.current);
       }
@@ -181,6 +206,7 @@ export default function App() {
   const navigatePage = useCallback((nextPage: GiftPageId) => {
     setActivePage(nextPage);
     setMenuOpen(false);
+    pageScrollRef.current?.scrollTo({top: 0});
     window.scrollTo(0, 0);
   }, []);
 
@@ -191,6 +217,7 @@ export default function App() {
   }, []);
 
   const handleLockApp = useCallback(() => {
+    void logoutAdminOnServer();
     setAnswers({});
     setIsAdmin(false);
     setAdminModalOpen(false);
@@ -373,16 +400,30 @@ export default function App() {
       ? PAGE_ORDER[currentPageIdx + 1]
       : null;
 
+  const isLockedStage = stage === 'locked' || stage === 'questions';
+  const isFingerStage = stage === 'fingerprint';
+  const isWelcomeStage = stage === 'welcomeSplash';
+  const isHomeStage = stage === 'unlocked';
+  const pageScrollClass = isLockedStage
+    ? 'lock-page'
+    : isFingerStage
+      ? 'finger-page'
+      : isWelcomeStage
+        ? 'welcome-page'
+        : 'home-page';
+
   return (
-    <div className="relative min-h-screen overflow-x-hidden">
-      <FloatingStickers />
+    <div className={`${pageScrollClass} relative flex flex-col`}>
+      {isHomeStage ? <FloatingStickers /> : null}
       <MovingBubuDuduLayer />
       <FallingStars triggerKey={starBurstKey} />
+      <OfflineIndicator />
 
       {stage === 'locked' ? (
         <LockScreen onUnlock={handleUnlockPin} />
       ) : stage === 'welcomeSplash' ? (
         <WelcomeCelebration
+          config={welcomeConfig}
           isMusicPlaying={bgIsPlaying}
           musicLabel={bgTrackTitle}
           onToggleMusic={() => void toggleBackgroundPlay()}
@@ -390,9 +431,9 @@ export default function App() {
           onBack={handleBackFromCelebration}
         />
       ) : (
-        <main className="relative z-30 mx-auto max-w-[1140px] px-4 pt-5 pb-20 sm:px-7 sm:pt-6">
+        <main className="relative mx-auto flex w-full max-w-[1140px] flex-1 flex-col px-3 pt-3 pb-20 sm:px-6 sm:pt-5 sm:pb-24">
           {/* Top Bar: Menu on Left, Centered App Name, Music Settings & Background Audio Toggle on Right */}
-          <header className="mb-5 grid grid-cols-[auto_1fr_auto] items-center gap-2 border-b border-[#f3d4e0] pb-4 sm:gap-4">
+          <header className="relative z-40 mb-3 grid shrink-0 grid-cols-[auto_1fr_auto] items-center gap-2 border-b border-[#f3d4e0] pb-2.5 sm:mb-4 sm:gap-4 sm:pb-3.5">
             <div ref={menuRef} className="relative z-40 shrink-0">
               <button
                 type="button"
@@ -477,6 +518,11 @@ export default function App() {
                     </button>
                   ) : null}
 
+                  <PWAInstallButton
+                    variant="menuItem"
+                    onAction={() => setMenuOpen(false)}
+                  />
+
                   <button
                     type="button"
                     role="menuitem"
@@ -557,22 +603,22 @@ export default function App() {
             </div>
           </header>
 
-          {/* Responsive Page Navigation with Frosted Glass Touch Effect */}
+          {/* Responsive Page Navigation with Frosted Glass Touch Effect (no horizontal scrolling) */}
           {stage === 'unlocked' ? (
             <nav
               aria-label="Gift pages"
-              className="mb-6 flex touch-pan-x items-center gap-2 overflow-x-auto overscroll-x-contain px-0.5 py-1.5 md:justify-center md:gap-4"
+              className="relative z-40 mb-2 flex shrink-0 flex-wrap items-center justify-center gap-1.5 px-0.5 py-0.5 sm:mb-3 sm:gap-2.5 md:gap-3"
             >
               <button
                 type="button"
                 onClick={() => navigatePage('welcome')}
-                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b] sm:text-sm ${
+                className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b] sm:gap-1.5 sm:px-3.5 sm:py-1.5 sm:text-xs ${
                   activePage === 'welcome'
                     ? 'glass-menu-btn-active'
                     : 'glass-menu-btn text-[#7d3655] hover:text-[#b8295c]'
                 }`}
               >
-                <Home className="h-3.5 w-3.5" />
+                <Home className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                 <span>Home</span>
               </button>
               {PAGE_ORDER.map((item) => {
@@ -582,7 +628,7 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => navigatePage(item.id)}
-                    className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b] sm:text-sm ${
+                    className={`cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b] sm:px-3.5 sm:py-1.5 sm:text-xs ${
                       isActive
                         ? 'glass-menu-btn-active'
                         : 'glass-menu-btn text-[#7d3655] hover:text-[#b8295c]'
@@ -597,8 +643,8 @@ export default function App() {
 
           {/* Guided Step 1: One-by-One Questions Page */}
           {stage === 'questions' ? (
-            <div className="animate-page-enter">
-              <p className="text-[11px] font-semibold tracking-[0.24em] text-[#b45b81] uppercase">
+            <div className="animate-page-enter flex w-full flex-1 flex-col">
+              <p className="shrink-0 text-[10px] font-semibold tracking-[0.2em] text-[#b45b81] uppercase sm:text-[11px]">
                 Step 1 of 2 · Before you enter
               </p>
 
@@ -613,17 +659,17 @@ export default function App() {
 
           {/* Guided Step 2: Magic Fingerprint Page */}
           {stage === 'fingerprint' ? (
-            <div className="animate-page-enter">
-              <div className="mb-2 flex items-center justify-between gap-3">
-                <p className="text-[11px] font-semibold tracking-[0.24em] text-[#b45b81] uppercase">
+            <div className="animate-page-enter flex w-full flex-1 flex-col">
+              <div className="relative z-40 mb-1.5 flex shrink-0 items-center justify-between gap-2 sm:mb-2">
+                <p className="text-[10px] font-semibold tracking-[0.2em] text-[#b45b81] uppercase sm:text-[11px]">
                   Step 2 of 2 · Unlock Your Surprise
                 </p>
                 <button
                   type="button"
                   onClick={() => setStage('questions')}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#f2c8d8] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#7d3655] transition-colors hover:border-[#df6798] hover:text-[#b8295c]"
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-[#f2c8d8] bg-white px-3 py-1 text-[11px] font-semibold text-[#7d3655] transition-colors hover:border-[#df6798] hover:text-[#b8295c] sm:gap-1.5 sm:px-3.5 sm:py-1.5 sm:text-xs"
                 >
-                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <ArrowLeft className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                   <span>Back to Questions</span>
                 </button>
               </div>
@@ -636,9 +682,9 @@ export default function App() {
             </div>
           ) : null}
 
-          {/* Unlocked Separate Pages */}
+          {/* Unlocked Separate Pages (natural vertical scrolling enabled on .home-page) */}
           {stage === 'unlocked' ? (
-            <div>
+            <div ref={pageScrollRef} className="w-full flex-1">
               {activePage !== 'welcome' ? (
                 <div className="mb-4 flex items-center justify-between gap-3">
                   <button
@@ -715,6 +761,9 @@ export default function App() {
                     onUpdateSettings={(next) => {
                       const saved = saveSpecialDaysSettings(next);
                       setSpecialDaysSettings(saved);
+                      if (isAdmin) {
+                        void pushSharedStatePatch({specialDaysSettings: saved});
+                      }
                     }}
                     onOpenSpecialDay={(type) => openSpecialPopupForType(type)}
                     onOpenBirthdayCelebration={openBirthdayExperience}
@@ -870,7 +919,7 @@ export default function App() {
             </div>
           ) : null}
 
-          <footer className="mt-16 border-t border-[#f3d4e0] pt-8 text-center text-sm text-[#9c657d]">
+          <footer className="mt-10 shrink-0 border-t border-[#f3d4e0] pt-6 text-center text-sm text-[#9c657d]">
             <p className="font-medium text-[#7e4a61]">
               Made with endless love 💗
             </p>
@@ -920,11 +969,13 @@ export default function App() {
         onClose={() => setAdminModalOpen(false)}
         onLoginSuccess={() => setIsAdmin(true)}
         onLogout={() => {
+          void logoutAdminOnServer();
           setIsAdmin(false);
           showToast('Admin mode locked 🔒');
         }}
         onNavigate={navigatePage}
         onHomeConfigUpdated={(nextConfig) => setHomeConfig(nextConfig)}
+        onWelcomeConfigUpdated={(nextConfig) => setWelcomeConfig(nextConfig)}
         onSecretGiftUpdated={(nextConfig) => setSecretGiftConfig(nextConfig)}
         onQuestionsUpdated={(nextQuestions) => {
           setQuestions(nextQuestions);

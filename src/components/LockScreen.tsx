@@ -1,7 +1,8 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {Delete, RotateCcw} from 'lucide-react';
-import {getAppPin} from '../utils/adminAuth';
+import {verifyPinOnServer} from '../utils/appSync';
 import {BearMood, BubuDuduDuo} from './BubuDudu';
+import {PWAInstallButton} from './PWAInstallButton';
 
 interface LockScreenProps {
   onUnlock: () => void;
@@ -21,16 +22,20 @@ export function LockScreen({onUnlock}: LockScreenProps) {
   }, []);
 
   const attemptUnlock = useCallback(
-    (pinToTry: string) => {
+    async (pinToTry: string) => {
       if (moodTimerRef.current) window.clearTimeout(moodTimerRef.current);
-      if (pinToTry === getAppPin()) {
+      const serverCheck = await verifyPinOnServer(pinToTry);
+      if (serverCheck.ok) {
         setError('');
         setMood('happy');
         moodTimerRef.current = window.setTimeout(() => {
           onUnlock();
         }, 180);
       } else {
-        setError('Oops! Wrong PIN — Bubu & Dudu are pouting! 💢');
+        setError(
+          serverCheck.error ||
+            'Oops! Wrong PIN — Bubu & Dudu are pouting! 💢',
+        );
         setMood('angry');
         setShake(true);
         window.setTimeout(() => setShake(false), 360);
@@ -87,27 +92,30 @@ export function LockScreen({onUnlock}: LockScreenProps) {
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
   return (
-    <div className="relative z-30 grid min-h-screen place-items-center px-5 py-8">
-      <div className="animate-pop-in w-full max-w-[430px] rounded-[32px] border border-[#f5d5e1] bg-white/95 px-7 py-8 text-center shadow-[0_24px_65px_rgba(196,84,130,0.16)] transition-colors duration-200 hover:border-[#ebafc6]">
-        <div className="mb-2 flex justify-center">
-          <BubuDuduDuo size="sm" mood={mood} />
+    <div className="lock-page relative z-30 flex items-center justify-center px-3 py-5 pb-20 sm:px-6 sm:py-8 sm:pb-24">
+      <div className="animate-pop-in flex w-full max-w-[440px] flex-col items-center gap-4 rounded-[28px] border border-[#f5d5e1] bg-white/95 px-5 py-6 text-center shadow-[0_24px_65px_rgba(196,84,130,0.16)] transition-colors duration-200 hover:border-[#ebafc6] sm:gap-5 sm:rounded-[34px] sm:px-8 sm:py-8">
+        {/* Top Greeting & Animated Bears */}
+        <div className="flex w-full flex-col items-center">
+          <div className="fit-bears-scale mb-2 flex justify-center">
+            <BubuDuduDuo size="md" mood={mood} />
+          </div>
+
+          <p className="text-[clamp(10px,1.5dvh,12px)] font-semibold tracking-[0.22em] text-[#b45b81] uppercase">
+            A little surprise for you
+          </p>
+
+          <h1 className="mt-1 font-display text-[clamp(28px,5.2dvh,42px)] leading-tight font-bold italic tracking-tight text-[#6a2c48] [text-wrap:balance]">
+            Hey, Sweetheart!
+          </h1>
+
+          <p className="mt-1 text-[clamp(12px,1.9dvh,15px)] text-[#8c5a71]">
+            A tiny secret world is waiting inside...
+          </p>
         </div>
-
-        <p className="text-[11px] font-semibold tracking-[0.22em] text-[#b45b81] uppercase">
-          A little surprise for you
-        </p>
-
-        <h1 className="mt-2 font-display text-4xl font-bold italic tracking-tight text-[#6a2c48] [text-wrap:balance]">
-          Hey, Sweetheart!
-        </h1>
-
-        <p className="mt-1.5 text-sm text-[#8c5a71]">
-          A tiny secret world is waiting inside...
-        </p>
 
         {/* PIN Indicator Dots */}
         <div
-          className={`my-6 flex items-center justify-center gap-4 ${
+          className={`my-2 flex items-center justify-center gap-4 sm:gap-5 ${
             shake ? 'translate-x-1 transition-transform' : ''
           }`}
           aria-label={`Entered ${enteredPin.length} of 4 digits`}
@@ -117,7 +125,7 @@ export function LockScreen({onUnlock}: LockScreenProps) {
             return (
               <span
                 key={idx}
-                className={`h-3.5 w-3.5 rounded-full transition-all duration-200 ${
+                className={`h-3.5 w-3.5 rounded-full transition-all duration-200 sm:h-4 sm:w-4 ${
                   filled
                     ? 'scale-125 bg-[#c93b6b] ring-4 ring-[#fbdce7]'
                     : 'bg-[#f4d3df]'
@@ -127,14 +135,14 @@ export function LockScreen({onUnlock}: LockScreenProps) {
           })}
         </div>
 
-        {/* Keypad */}
-        <div className="mx-auto grid max-w-[276px] grid-cols-3 gap-2.5">
+        {/* Full-Width Responsive Keypad */}
+        <div className="mx-auto grid w-full max-w-[310px] grid-cols-3 gap-2.5 sm:max-w-[330px] sm:gap-3">
           {keys.map((digit) => (
             <button
               key={digit}
               type="button"
               onClick={() => handleDigit(digit)}
-              className="group relative h-14 cursor-pointer rounded-2xl border border-[#f5d5e1] bg-[#fff5f9] text-lg font-bold text-[#7d3655] shadow-[0_4px_0_#f1c7d7] transition-transform duration-100 active:translate-y-0.5 active:shadow-[0_1px_0_#f1c7d7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
+              className="group relative h-[clamp(48px,8.2dvh,66px)] cursor-pointer rounded-2xl border border-[#f5d5e1] bg-[#fff5f9] text-[clamp(18px,3dvh,23px)] font-bold text-[#7d3655] shadow-[0_4px_0_#f1c7d7] transition-transform duration-100 active:translate-y-0.5 active:shadow-[0_1px_0_#f1c7d7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
             >
               {digit}
             </button>
@@ -144,16 +152,16 @@ export function LockScreen({onUnlock}: LockScreenProps) {
             type="button"
             onClick={handleClear}
             aria-label="Clear PIN"
-            className="flex h-14 cursor-pointer items-center justify-center gap-1 rounded-2xl border border-[#f5d5e1] bg-white text-xs font-semibold text-[#8e536d] shadow-[0_4px_0_#f1c7d7] transition-transform duration-100 active:translate-y-0.5 active:shadow-[0_1px_0_#f1c7d7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
+            className="flex h-[clamp(48px,8.2dvh,66px)] cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-[#f5d5e1] bg-white text-[clamp(11px,1.8dvh,13px)] font-semibold text-[#8e536d] shadow-[0_4px_0_#f1c7d7] transition-transform duration-100 active:translate-y-0.5 active:shadow-[0_1px_0_#f1c7d7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
           >
-            <RotateCcw className="h-3.5 w-3.5" />
+            <RotateCcw className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             <span>Clear</span>
           </button>
 
           <button
             type="button"
             onClick={() => handleDigit('0')}
-            className="h-14 cursor-pointer rounded-2xl border border-[#f5d5e1] bg-[#fff5f9] text-lg font-bold text-[#7d3655] shadow-[0_4px_0_#f1c7d7] transition-transform duration-100 active:translate-y-0.5 active:shadow-[0_1px_0_#f1c7d7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
+            className="h-[clamp(48px,8.2dvh,66px)] cursor-pointer rounded-2xl border border-[#f5d5e1] bg-[#fff5f9] text-[clamp(18px,3dvh,23px)] font-bold text-[#7d3655] shadow-[0_4px_0_#f1c7d7] transition-transform duration-100 active:translate-y-0.5 active:shadow-[0_1px_0_#f1c7d7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
           >
             0
           </button>
@@ -162,17 +170,24 @@ export function LockScreen({onUnlock}: LockScreenProps) {
             type="button"
             onClick={handleBackspace}
             aria-label="Backspace"
-            className="flex h-14 cursor-pointer items-center justify-center rounded-2xl border border-[#f5d5e1] bg-white text-sm font-semibold text-[#8e536d] shadow-[0_4px_0_#f1c7d7] transition-transform duration-100 active:translate-y-0.5 active:shadow-[0_1px_0_#f1c7d7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
+            className="flex h-[clamp(48px,8.2dvh,66px)] cursor-pointer items-center justify-center rounded-2xl border border-[#f5d5e1] bg-white text-sm font-semibold text-[#8e536d] shadow-[0_4px_0_#f1c7d7] transition-transform duration-100 active:translate-y-0.5 active:shadow-[0_1px_0_#f1c7d7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
           >
-            <Delete className="h-4 w-4" />
+            <Delete className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
           </button>
         </div>
 
-        <div className="mt-4 min-h-5 text-xs font-medium text-[#c93b6b]" role="alert">
-          {error}
+        {/* Bottom Status & Signoff */}
+        <div className="w-full">
+          <div className="min-h-5 text-[clamp(11px,1.7dvh,13px)] font-medium text-[#c93b6b]" role="alert">
+            {error}
+          </div>
+          <p className="mt-1 text-[clamp(11px,1.6dvh,13px)] text-[#9c6b80]">
+            Made with love ♡
+          </p>
+          <div className="mt-2.5 flex justify-center empty:hidden">
+            <PWAInstallButton compact />
+          </div>
         </div>
-
-        <p className="mt-2 text-xs text-[#9c6b80]">Made with love ♡</p>
       </div>
     </div>
   );

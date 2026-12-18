@@ -1,19 +1,11 @@
-self.addEventListener('install', () => {
-  self.skipWaiting();
-});
-
-self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
-});
-
 self.addEventListener('push', (event) => {
   let payload = {
     title: "Surprice Gift For Anisha's 💗",
     body: 'A special love reminder is waiting for you!',
-    icon: './heart-icon.svg',
-    badge: './heart-icon.svg',
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
     tag: 'anisha-special-day',
-    data: { url: './', type: 'special' },
+    data: { url: '/', type: 'special' },
   };
 
   if (event.data) {
@@ -29,12 +21,12 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
-      icon: payload.icon || './heart-icon.svg',
-      badge: payload.badge || './heart-icon.svg',
+      icon: payload.icon || '/pwa-192x192.png',
+      badge: payload.badge || '/pwa-192x192.png',
       tag: payload.tag || 'anisha-special-day',
       renotify: true,
       vibrate: [180, 90, 180],
-      data: payload.data || { url: './' },
+      data: payload.data || { url: '/' },
     }),
   );
 });
@@ -42,7 +34,7 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const targetData = event.notification.data || {};
-  const targetUrl = targetData.url || './';
+  const targetUrl = targetData.url || '/';
 
   event.waitUntil(
     self.clients

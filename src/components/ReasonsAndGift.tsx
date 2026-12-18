@@ -6,6 +6,7 @@ import {
   SecretGiftConfig,
   SecretGiftItem,
 } from '../utils/adminAuth';
+import {pushSharedStatePatch} from '../utils/appSync';
 import {HoverText} from './HoverText';
 
 const REASONS = [
@@ -116,7 +117,7 @@ export function SecretGiftSection({
     ]);
   };
 
-  const handleSaveGifts = () => {
+  const handleSaveGifts = async () => {
     const cleaned = giftsDraft.filter(
       (g) => g.title.trim() || g.message.trim(),
     );
@@ -132,7 +133,12 @@ export function SecretGiftSection({
     });
     onGiftConfigUpdated?.(saved);
     setManageOpen(false);
-    onToast?.(`Saved ${saved.gifts.length} surprise gift(s) 🎁`);
+    const sync = await pushSharedStatePatch({secretGiftConfig: saved});
+    onToast?.(
+      sync.synced
+        ? `Saved ${saved.gifts.length} gift(s) on all devices 🎁`
+        : `Saved ${saved.gifts.length} surprise gift(s) 🎁`,
+    );
   };
 
   return (

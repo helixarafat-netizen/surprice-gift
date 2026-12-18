@@ -1,3 +1,5 @@
+import {getAdminAuthHeaders, getAdminToken} from './appSync';
+
 export interface StoredPhoto {
   id: number;
   uid?: string;
@@ -392,6 +394,7 @@ async function uploadViaChunks(
         'Content-Type': 'application/octet-stream',
         'x-upload-id': uploadId,
         'x-chunk-index': String(i),
+        ...getAdminAuthHeaders(),
       },
       body: slice,
     });
@@ -406,7 +409,10 @@ async function uploadViaChunks(
 
   const commitRes = await fetch('/api/upload/commit', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAdminAuthHeaders(),
+    },
     body: JSON.stringify({
       ...commitPayload,
       uploadId,
@@ -458,6 +464,7 @@ async function uploadImageToServer(
         'x-photo-title': encodeURIComponent(title.slice(0, 120)),
         'x-photo-caption': encodeURIComponent(caption.slice(0, 500)),
         'x-photo-created': String(created),
+        ...getAdminAuthHeaders(),
       },
       body: buf ?? payload,
     });
@@ -513,6 +520,7 @@ async function uploadAudioToServer(
         'Content-Type': 'application/octet-stream',
         'x-music-mime': safeMime,
         'x-music-title': encodeURIComponent(musicTitle.slice(0, 120)),
+        ...getAdminAuthHeaders(),
       },
       body: buf ?? payload,
     });
@@ -673,7 +681,7 @@ export async function syncAndLoadPhotos(): Promise<GalleryPhotoItem[]> {
                 });
               })
               .catch(() => {});
-          } else if (!sp.hasMusic && localMusicBlob) {
+          } else if (!sp.hasMusic && localMusicBlob && getAdminToken()) {
             void uploadAudioToServer(
               sp.id,
               localRec.musicData ?? localMusicBlob,
@@ -737,24 +745,26 @@ export async function syncAndLoadPhotos(): Promise<GalleryPhotoItem[]> {
         if (!imgPayload) continue;
         const musPayload = lr.musicData ?? lr.musicBlob ?? null;
 
-        void (async () => {
-          const uploadedImg = await uploadImageToServer(
-            uid,
-            imgPayload,
-            lr.imageMimeType || lr.blob?.type || 'image/jpeg',
-            item.title,
-            item.caption,
-            item.created,
-          );
-          if (uploadedImg.ok && musPayload) {
-            await uploadAudioToServer(
+        if (getAdminToken()) {
+          void (async () => {
+            const uploadedImg = await uploadImageToServer(
               uid,
-              musPayload,
-              lr.musicMimeType || lr.musicBlob?.type || 'audio/mpeg',
-              item.musicTitle || 'Attached Song',
+              imgPayload,
+              lr.imageMimeType || lr.blob?.type || 'image/jpeg',
+              item.title,
+              item.caption,
+              item.created,
             );
-          }
-        })();
+            if (uploadedImg.ok && musPayload) {
+              await uploadAudioToServer(
+                uid,
+                musPayload,
+                lr.musicMimeType || lr.musicBlob?.type || 'audio/mpeg',
+                item.musicTitle || 'Attached Song',
+              );
+            }
+          })();
+        }
       }
 
       return items.sort((a, b) => a.created - b.created);
@@ -1038,14 +1048,20 @@ export async function updatePhotoWithMusic(input: {
     } else if (input.removeMusic) {
       const delRes = await fetch(
         `/api/photos/audio/${encodeURIComponent(input.uid)}`,
-        {method: 'DELETE'},
+        {
+          method: 'DELETE',
+          headers: getAdminAuthHeaders(),
+        },
       );
       savedOnServer = delRes.ok;
     }
 
     let patchRes = await fetch(`/api/photos/${encodeURIComponent(input.uid)}`, {
       method: 'PATCH',
-      headers: {'Content-Type': 'application/json'},
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAdminAuthHeaders(),
+      },
       body: JSON.stringify({
         title: cleanTitle,
         caption: cleanCaption,
@@ -1070,7 +1086,10 @@ export async function updatePhotoWithMusic(input: {
         }
         patchRes = await fetch(`/api/photos/${encodeURIComponent(input.uid)}`, {
           method: 'PATCH',
-          headers: {'Content-Type': 'application/json'},
+          headers: {
+            'Content-Type': 'application/json',
+            ...getAdminAuthHeaders(),
+          },
           body: JSON.stringify({
             title: cleanTitle,
             caption: cleanCaption,
@@ -1112,12 +1131,15 @@ export async function deletePhotoRecord(
   if (localRec) {
     await removePhoto(localRec.id);
   }
-  try {
-    await fetch(`/api/photos/${encodeURIComponent(uid)}`, {
-      method: 'DELETE',
-    });
-  } catch {
-    // Ignore offline error
+  if (getAdminToken()) {
+    try {
+      await fetch(`/api/photos/${encodeURIComponent(uid)}`, {
+        method: 'DELETE',
+        headers: getAdminAuthHeaders(),
+      });
+    } catch {
+      // Ignore offline error
+    }
   }
   notifyPhotosLibraryChanged();
 }

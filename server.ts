@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import dotenv from 'dotenv';
 import express from 'express';
 import type {Request, Response} from 'express';
@@ -29,6 +30,423 @@ const PHOTO_LIBRARY_PATH = path.join(DATA_DIR, 'photo-library.json');
 const PHOTO_FILES_DIR = path.join(DATA_DIR, 'photo-files');
 const PHOTO_AUDIO_DIR = path.join(DATA_DIR, 'photo-audio-files');
 const TMP_CHUNKS_DIR = path.join(DATA_DIR, 'tmp-chunks');
+const APP_STATE_PATH = path.join(DATA_DIR, 'app-state.json');
+const APP_SECRETS_PATH = path.join(DATA_DIR, 'app-secrets.json');
+
+const ADMIN_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_ADMIN_SESSIONS = 32;
+const MAX_SYNC_CLIENTS = 100;
+const MAX_PUSH_SUBSCRIPTIONS = 50;
+const MAX_IMAGE_UPLOAD_BYTES = 25 * 1024 * 1024;
+const MAX_AUDIO_UPLOAD_BYTES = 50 * 1024 * 1024;
+const MAX_LIBRARY_ITEMS = 500;
+
+const ALLOWED_IMAGE_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'image/heic',
+  'image/heif',
+  'image/bmp',
+]);
+
+const ALLOWED_AUDIO_MIMES = new Set([
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/m4a',
+  'audio/aac',
+  'audio/ogg',
+  'audio/opus',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/webm',
+  'audio/flac',
+  'audio/x-flac',
+  'audio/3gpp',
+  'audio/amr',
+  'audio/aiff',
+  'audio/x-aiff',
+  'audio/midi',
+  'application/ogg',
+  'video/mp4',
+  'video/webm',
+  'video/3gpp',
+]);
+
+function normalizeImageMime(raw: string | undefined): string | null {
+  const cleaned = (raw || '').split(';')[0].trim().toLowerCase();
+  if (!cleaned || cleaned === 'application/octet-stream') return 'image/jpeg';
+  if (cleaned === 'image/jpg') return 'image/jpeg';
+  return ALLOWED_IMAGE_MIMES.has(cleaned) ? cleaned : null;
+}
+
+function normalizeAudioMime(raw: string | undefined): string | null {
+  const cleaned = (raw || '').split(';')[0].trim().toLowerCase();
+  if (!cleaned || cleaned === 'application/octet-stream') return 'audio/mpeg';
+  if (cleaned === 'audio/mp3') return 'audio/mpeg';
+  return ALLOWED_AUDIO_MIMES.has(cleaned) ? cleaned : null;
+}
+
+function safeResolveInDir(baseDir: string, fileName: string): string | null {
+  if (!fileName || fileName.includes('\0')) return null;
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedTarget = path.resolve(resolvedBase, fileName);
+  if (!resolvedTarget.startsWith(resolvedBase + path.sep)) return null;
+  return resolvedTarget;
+}
+
+function isSafePushEndpoint(rawUrl: unknown): boolean {
+  if (typeof rawUrl !== 'string' || rawUrl.length < 10 || rawUrl.length > 1000) {
+    return false;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  if (parsed.username || parsed.password) return false;
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+    return false;
+  }
+  if (host === '::1' || host === '0.0.0.0' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) {
+    return false;
+  }
+  // Reject raw IPv4 private / loopback / link-local / metadata ranges
+  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+interface RateBucket {
+  count: number;
+  resetAt: number;
+}
+
+function createRateLimiter(maxAttempts: number, windowMs: number) {
+  const buckets = new Map<string, RateBucket>();
+  const getKey = (req: Request) =>
+    (req.ip || req.socket.remoteAddress || 'unknown').slice(0, 128);
+
+  const prune = () => {
+    const now = Date.now();
+    for (const [k, v] of buckets) {
+      if (now >= v.resetAt) buckets.delete(k);
+    }
+    if (buckets.size > 2000) {
+      buckets.clear();
+    }
+  };
+
+  return {
+    check(req: Request): {allowed: boolean; retryAfterSeconds: number} {
+      const now = Date.now();
+      const key = getKey(req);
+      const bucket = buckets.get(key);
+      if (!bucket || now >= bucket.resetAt) {
+        return {allowed: true, retryAfterSeconds: 0};
+      }
+      if (bucket.count >= maxAttempts) {
+        return {
+          allowed: false,
+          retryAfterSeconds: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)),
+        };
+      }
+      return {allowed: true, retryAfterSeconds: 0};
+    },
+    recordHit(req: Request): void {
+      prune();
+      const now = Date.now();
+      const key = getKey(req);
+      const bucket = buckets.get(key);
+      if (!bucket || now >= bucket.resetAt) {
+        buckets.set(key, {count: 1, resetAt: now + windowMs});
+      } else {
+        bucket.count += 1;
+      }
+    },
+    reset(req: Request): void {
+      buckets.delete(getKey(req));
+    },
+  };
+}
+
+const adminLoginLimiter = createRateLimiter(8, 15 * 60 * 1000);
+const pinVerifyLimiter = createRateLimiter(10, 15 * 60 * 1000);
+const pushTestLimiter = createRateLimiter(10, 5 * 60 * 1000);
+const pushSubscribeLimiter = createRateLimiter(20, 10 * 60 * 1000);
+
+interface SharedAppState {
+  version: number;
+  updatedAt: number;
+  homeConfig?: {eyebrow: string; heading: string; subtitle: string};
+  welcomeCelebrationConfig?: {
+    eyebrow: string;
+    heading: string;
+    subtitle: string;
+    buttonLabel: string;
+  };
+  secretGiftConfig?: {
+    title: string;
+    teaser: string;
+    message: string;
+    gifts: Array<{id: string; title: string; teaser: string; message: string}>;
+  };
+  questions?: Array<{
+    id: number;
+    prompt: string;
+    yesLabel: string;
+    noLabel: string;
+    yesReply: string;
+    noReply: string;
+  }>;
+  specialDaysSettings?: {
+    birthdayTitle: string;
+    birthdayMessage: string;
+    anniversaryTitle: string;
+    anniversaryWishes: string[];
+    notificationsEnabled: boolean;
+    notificationTime: string;
+  };
+  loveLetters?: Array<{
+    id: string;
+    title: string;
+    body: string;
+    signature: string;
+  }>;
+  diaryPages?: Array<{
+    id: string;
+    pageNumber: number;
+    title: string;
+    date: string;
+    content: string;
+    updatedAt: number;
+  }>;
+}
+
+interface AppSecretsStore {
+  adminPassHash: string;
+  appPin: string;
+}
+
+function hashAdminPassword(value: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(value, salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+function hashLegacySha256(value: string): string {
+  return crypto
+    .createHash('sha256')
+    .update(`sweetheart-salt:${value}`)
+    .digest('hex');
+}
+
+function verifyAdminPasswordHash(
+  candidate: string,
+  storedHash: string,
+): {valid: boolean; needsUpgrade: boolean} {
+  if (storedHash.startsWith('scrypt$')) {
+    const parts = storedHash.split('$');
+    if (parts.length !== 3) return {valid: false, needsUpgrade: false};
+    const [, salt, hexHash] = parts;
+    if (!salt || !hexHash) return {valid: false, needsUpgrade: false};
+    try {
+      const derived = crypto.scryptSync(candidate, salt, 64).toString('hex');
+      return {
+        valid: timingSafeEqualHex(derived, hexHash),
+        needsUpgrade: false,
+      };
+    } catch {
+      return {valid: false, needsUpgrade: false};
+    }
+  }
+  const legacyValid = timingSafeEqualHex(
+    hashLegacySha256(candidate),
+    storedHash,
+  );
+  return {valid: legacyValid, needsUpgrade: legacyValid};
+}
+
+function timingSafeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+function readAppSecrets(): AppSecretsStore | null {
+  ensureAudioDirs();
+  if (fs.existsSync(APP_SECRETS_PATH)) {
+    try {
+      const parsed = JSON.parse(
+        fs.readFileSync(APP_SECRETS_PATH, 'utf-8'),
+      ) as Partial<AppSecretsStore>;
+      if (
+        typeof parsed.adminPassHash === 'string' &&
+        parsed.adminPassHash.length >= 32 &&
+        typeof parsed.appPin === 'string' &&
+        /^\d{4}$/.test(parsed.appPin)
+      ) {
+        return {
+          adminPassHash: parsed.adminPassHash,
+          appPin: parsed.appPin,
+        };
+      }
+    } catch {
+      // Fall through to env initialization / first-run setup
+    }
+  }
+
+  const envAdminPass = (process.env.ADMIN_PASSWORD || '').trim();
+  const envPin = (process.env.APP_PIN || '').trim();
+  if (envAdminPass.length >= 6 && /^\d{4}$/.test(envPin)) {
+    const initialized: AppSecretsStore = {
+      adminPassHash: hashAdminPassword(envAdminPass),
+      appPin: envPin,
+    };
+    saveAppSecrets(initialized);
+    return initialized;
+  }
+
+  return null;
+}
+
+function saveAppSecrets(secrets: AppSecretsStore): void {
+  ensureAudioDirs();
+  fs.writeFileSync(APP_SECRETS_PATH, JSON.stringify(secrets, null, 2), {
+    encoding: 'utf-8',
+    mode: 0o600,
+  });
+}
+
+function readAppState(): SharedAppState {
+  ensureAudioDirs();
+  if (fs.existsSync(APP_STATE_PATH)) {
+    try {
+      const parsed = JSON.parse(
+        fs.readFileSync(APP_STATE_PATH, 'utf-8'),
+      ) as Partial<SharedAppState>;
+      return {
+        version: typeof parsed.version === 'number' ? parsed.version : 0,
+        updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+        ...(parsed.homeConfig ? {homeConfig: parsed.homeConfig} : {}),
+        ...(parsed.welcomeCelebrationConfig
+          ? {welcomeCelebrationConfig: parsed.welcomeCelebrationConfig}
+          : {}),
+        ...(parsed.secretGiftConfig ? {secretGiftConfig: parsed.secretGiftConfig} : {}),
+        ...(Array.isArray(parsed.questions) ? {questions: parsed.questions} : {}),
+        ...(parsed.specialDaysSettings
+          ? {specialDaysSettings: parsed.specialDaysSettings}
+          : {}),
+        ...(Array.isArray(parsed.loveLetters) ? {loveLetters: parsed.loveLetters} : {}),
+        ...(Array.isArray(parsed.diaryPages) ? {diaryPages: parsed.diaryPages} : {}),
+      };
+    } catch {
+      // Fall back to empty state
+    }
+  }
+  return {version: 0, updatedAt: Date.now()};
+}
+
+function saveAppState(state: SharedAppState): void {
+  ensureAudioDirs();
+  fs.writeFileSync(APP_STATE_PATH, JSON.stringify(state, null, 2), 'utf-8');
+}
+
+const syncClients = new Set<Response>();
+const adminSessions = new Map<string, number>();
+
+function broadcastSyncEvent(
+  type: 'state' | 'photos' | 'audio' | 'push-history',
+  payload?: Record<string, unknown>,
+): void {
+  const frame = `data: ${JSON.stringify({type, ts: Date.now(), ...(payload || {})})}\n\n`;
+  for (const client of syncClients) {
+    try {
+      client.write(frame);
+    } catch {
+      syncClients.delete(client);
+    }
+  }
+}
+
+function getBearerToken(req: Request): string {
+  const authHeader = req.header('authorization') || '';
+  if (authHeader.toLowerCase().startsWith('bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  return (req.header('x-admin-token') || '').trim();
+}
+
+function issueAdminSession(): string {
+  const now = Date.now();
+  for (const [tok, exp] of adminSessions) {
+    if (now > exp) adminSessions.delete(tok);
+  }
+  while (adminSessions.size >= MAX_ADMIN_SESSIONS) {
+    const oldest = adminSessions.keys().next().value;
+    if (oldest) adminSessions.delete(oldest);
+    else break;
+  }
+  const token = crypto.randomBytes(32).toString('hex');
+  adminSessions.set(token, now + ADMIN_SESSION_TTL_MS);
+  return token;
+}
+
+function revokeOtherAdminSessions(keepToken: string): void {
+  for (const tok of adminSessions.keys()) {
+    if (tok !== keepToken) adminSessions.delete(tok);
+  }
+}
+
+function isValidAdminToken(token: string): boolean {
+  if (!token || token.length < 32) return false;
+  const expiry = adminSessions.get(token);
+  if (!expiry) return false;
+  if (Date.now() > expiry) {
+    adminSessions.delete(token);
+    return false;
+  }
+  adminSessions.set(token, Date.now() + ADMIN_SESSION_TTL_MS);
+  return true;
+}
+
+function requireAdminAuth(req: Request, res: Response): boolean {
+  const token = getBearerToken(req);
+  if (!isValidAdminToken(token)) {
+    res.status(401).json({ok: false, error: 'Admin login required.'});
+    return false;
+  }
+  return true;
+}
+
+function clampString(raw: unknown, maxLen: number, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  return (trimmed || fallback).slice(0, maxLen);
+}
 
 type AudioScope = 'music' | 'welcome';
 
@@ -504,7 +922,376 @@ async function runDhakaScheduleCheck(): Promise<void> {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({limit: '1mb'}));
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  // Security headers (intentionally omit X-Frame-Options for AI Studio preview iframe)
+  app.use((_req: Request, res: Response, next: express.NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), microphone=(), geolocation=(), payment=()',
+    );
+    next();
+  });
+
+  app.use('/api/auth', (_req: Request, res: Response, next: express.NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+
+  app.use(express.json({limit: '4mb'}));
+
+  // Real-time Server-Sent Events stream for instant cross-device updates
+  app.get('/api/sync/stream', (req: Request, res: Response) => {
+    if (syncClients.size >= MAX_SYNC_CLIENTS) {
+      res.status(503).json({ok: false, error: 'Too many active listeners.'});
+      return;
+    }
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') {
+      res.flushHeaders();
+    }
+
+    syncClients.add(res);
+    const currentState = readAppState();
+    res.write(
+      `data: ${JSON.stringify({type: 'connected', version: currentState.version, ts: Date.now()})}\n\n`,
+    );
+
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(keepAlive);
+        syncClients.delete(res);
+      }
+    }, 25_000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      syncClients.delete(res);
+    });
+  });
+
+  // Public shared app config (excludes admin password hash and app PIN)
+  app.get('/api/app-state', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ok: true, state: readAppState()});
+  });
+
+  // Admin-authenticated shared app state update (syncs to all connected devices)
+  app.put('/api/app-state', (req: Request, res: Response) => {
+    if (!requireAdminAuth(req, res)) return;
+    const body = (req.body || {}) as Partial<SharedAppState>;
+    const current = readAppState();
+    const next: SharedAppState = {
+      ...current,
+      version: (current.version || 0) + 1,
+      updatedAt: Date.now(),
+    };
+
+    if (body.homeConfig && typeof body.homeConfig === 'object') {
+      next.homeConfig = {
+        eyebrow: clampString(body.homeConfig.eyebrow, 80, 'A special little place'),
+        heading: clampString(body.homeConfig.heading, 120, 'WELLCOME ANISHA MADAM 💗'),
+        subtitle: clampString(
+          body.homeConfig.subtitle,
+          500,
+          'Every picture holds a memory, every little moment means the world. Welcome to our tiny corner of happiness.',
+        ),
+      };
+    }
+
+    if (
+      body.welcomeCelebrationConfig &&
+      typeof body.welcomeCelebrationConfig === 'object'
+    ) {
+      next.welcomeCelebrationConfig = {
+        eyebrow: clampString(
+          body.welcomeCelebrationConfig.eyebrow,
+          100,
+          'Secret Unlocked · I Love You Lokki',
+        ),
+        heading: clampString(
+          body.welcomeCelebrationConfig.heading,
+          120,
+          'WELLCOME ANISHA MADAM 💗',
+        ),
+        subtitle: clampString(
+          body.welcomeCelebrationConfig.subtitle,
+          500,
+          'Every picture holds a memory, every little moment means the world. Welcome to our tiny corner of happiness.',
+        ),
+        buttonLabel: clampString(
+          body.welcomeCelebrationConfig.buttonLabel,
+          60,
+          'Enter Our World 💗',
+        ),
+      };
+    }
+
+    if (body.secretGiftConfig && typeof body.secretGiftConfig === 'object') {
+      const rawGifts = Array.isArray(body.secretGiftConfig.gifts)
+        ? body.secretGiftConfig.gifts.slice(0, 50)
+        : [];
+      const gifts = rawGifts.map((g, idx) => ({
+        id: clampString(g?.id, 80, `gift-${idx + 1}`),
+        title: clampString(g?.title, 120, `Surprise Gift ${idx + 1} 🎁`),
+        teaser: clampString(g?.teaser, 240, 'A sweet little surprise waiting for you...'),
+        message: clampString(g?.message, 2500, 'You are loved endlessly. 💗'),
+      }));
+      if (gifts.length > 0) {
+        next.secretGiftConfig = {
+          title: gifts[0].title,
+          teaser: gifts[0].teaser,
+          message: gifts[0].message,
+          gifts,
+        };
+      }
+    }
+
+    if (Array.isArray(body.questions) && body.questions.length > 0) {
+      next.questions = body.questions.slice(0, 40).map((q, idx) => ({
+        id: idx,
+        prompt: clampString(q?.prompt, 240, `Question ${idx + 1}`),
+        yesLabel: clampString(q?.yesLabel, 60, 'Yes 💗'),
+        noLabel: clampString(q?.noLabel, 60, 'No 🙈'),
+        yesReply: clampString(q?.yesReply, 300, 'Yayy! Bubu & Dudu are happy! 💗'),
+        noReply: clampString(q?.noReply, 300, 'Hmph! Try the sweet answer! 💢'),
+      }));
+    }
+
+    if (body.specialDaysSettings && typeof body.specialDaysSettings === 'object') {
+      const s = body.specialDaysSettings;
+      const wishes = Array.isArray(s.anniversaryWishes)
+        ? s.anniversaryWishes
+            .map((w) => (typeof w === 'string' ? w.trim().slice(0, 300) : ''))
+            .filter(Boolean)
+            .slice(0, 120)
+        : [];
+      next.specialDaysSettings = {
+        birthdayTitle: clampString(s.birthdayTitle, 120, DEFAULT_SETTINGS.birthdayTitle),
+        birthdayMessage: clampString(s.birthdayMessage, 1500, DEFAULT_SETTINGS.birthdayMessage),
+        anniversaryTitle: clampString(s.anniversaryTitle, 120, DEFAULT_SETTINGS.anniversaryTitle),
+        anniversaryWishes: wishes.length > 0 ? wishes : DEFAULT_WISHES,
+        notificationsEnabled:
+          typeof s.notificationsEnabled === 'boolean' ? s.notificationsEnabled : true,
+        notificationTime:
+          typeof s.notificationTime === 'string' && /^\d{2}:\d{2}$/.test(s.notificationTime)
+            ? s.notificationTime
+            : '09:00',
+      };
+      // Mirror into push scheduler store so scheduled notifications stay in sync
+      store.settings = {
+        ...store.settings,
+        enabled: next.specialDaysSettings.notificationsEnabled,
+        notificationTime: next.specialDaysSettings.notificationTime,
+        birthdayTitle: next.specialDaysSettings.birthdayTitle,
+        birthdayMessage: next.specialDaysSettings.birthdayMessage,
+        anniversaryTitle: next.specialDaysSettings.anniversaryTitle,
+        anniversaryWishes: next.specialDaysSettings.anniversaryWishes,
+      };
+      saveStore(store);
+    }
+
+    if (Array.isArray(body.loveLetters) && body.loveLetters.length > 0) {
+      next.loveLetters = body.loveLetters.slice(0, 100).map((l, idx) => ({
+        id: clampString(l?.id, 80, `letter-${idx + 1}`),
+        title: clampString(l?.title, 120, `Love Letter #${idx + 1}`),
+        body: clampString(l?.body, 4000, 'A little note, written with love. 💗'),
+        signature: clampString(l?.signature, 120, 'With lots of love, always ♡'),
+      }));
+    }
+
+    if (Array.isArray(body.diaryPages) && body.diaryPages.length > 0) {
+      next.diaryPages = body.diaryPages.slice(0, 500).map((p, idx) => ({
+        id: clampString(p?.id, 80, `page-${idx + 1}`),
+        pageNumber: idx + 1,
+        title: typeof p?.title === 'string' ? p.title.slice(0, 160) : '',
+        date: clampString(p?.date, 60, ''),
+        content: typeof p?.content === 'string' ? p.content.slice(0, 20000) : '',
+        updatedAt:
+          typeof p?.updatedAt === 'number' && Number.isFinite(p.updatedAt)
+            ? p.updatedAt
+            : Date.now(),
+      }));
+    }
+
+    saveAppState(next);
+    broadcastSyncEvent('state', {version: next.version, state: next});
+    res.json({ok: true, state: next});
+  });
+
+  // Server-backed PIN & Admin Auth endpoints
+  app.get('/api/auth/admin/status', (_req: Request, res: Response) => {
+    const secrets = readAppSecrets();
+    res.json({ok: true, needsSetup: secrets === null});
+  });
+
+  app.post('/api/auth/admin/setup', (req: Request, res: Response) => {
+    const existing = readAppSecrets();
+    if (existing !== null) {
+      res.status(409).json({ok: false, error: 'Admin is already configured.'});
+      return;
+    }
+    const password =
+      typeof req.body?.password === 'string' ? req.body.password : '';
+    const pin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
+    if (password.trim().length < 6) {
+      res.status(400).json({
+        ok: false,
+        error: 'Admin password must be at least 6 characters.',
+      });
+      return;
+    }
+    if (!/^\d{4}$/.test(pin)) {
+      res.status(400).json({
+        ok: false,
+        error: 'App unlock PIN must be exactly 4 digits.',
+      });
+      return;
+    }
+    saveAppSecrets({
+      adminPassHash: hashAdminPassword(password),
+      appPin: pin,
+    });
+    const token = issueAdminSession();
+    res.json({ok: true, token});
+  });
+
+  app.post('/api/auth/admin/login', (req: Request, res: Response) => {
+    const rate = adminLoginLimiter.check(req);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+      res.status(429).json({
+        ok: false,
+        error: `Too many failed attempts. Please wait ${Math.ceil(rate.retryAfterSeconds / 60)} min and try again.`,
+      });
+      return;
+    }
+    const candidate = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!candidate.trim() || candidate.length > 256) {
+      res.status(400).json({ok: false, error: 'Password is required.'});
+      return;
+    }
+    const secrets = readAppSecrets();
+    if (!secrets) {
+      res.status(409).json({
+        ok: false,
+        error: 'Admin setup is required first.',
+        needsSetup: true,
+      });
+      return;
+    }
+    const check = verifyAdminPasswordHash(candidate, secrets.adminPassHash);
+    if (!check.valid) {
+      adminLoginLimiter.recordHit(req);
+      res.status(401).json({ok: false, error: 'Wrong admin password.'});
+      return;
+    }
+    adminLoginLimiter.reset(req);
+    if (check.needsUpgrade) {
+      secrets.adminPassHash = hashAdminPassword(candidate);
+      saveAppSecrets(secrets);
+    }
+    const token = issueAdminSession();
+    res.json({ok: true, token});
+  });
+
+  app.post('/api/auth/admin/logout', (req: Request, res: Response) => {
+    const token = getBearerToken(req);
+    if (token) adminSessions.delete(token);
+    res.json({ok: true});
+  });
+
+  app.post('/api/auth/verify-pin', (req: Request, res: Response) => {
+    const rate = pinVerifyLimiter.check(req);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+      res.status(429).json({
+        ok: false,
+        error: `Too many wrong PIN attempts. Please wait ${Math.ceil(rate.retryAfterSeconds / 60)} min.`,
+      });
+      return;
+    }
+    const pin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
+    if (!/^\d{4}$/.test(pin)) {
+      pinVerifyLimiter.recordHit(req);
+      res.json({ok: false});
+      return;
+    }
+    const secrets = readAppSecrets();
+    if (!secrets) {
+      res.json({ok: false, needsSetup: true});
+      return;
+    }
+    const valid = timingSafeEqualHex(pin, secrets.appPin);
+    if (!valid) {
+      pinVerifyLimiter.recordHit(req);
+      res.json({ok: false});
+      return;
+    }
+    pinVerifyLimiter.reset(req);
+    res.json({ok: true});
+  });
+
+  app.get('/api/auth/pin', (req: Request, res: Response) => {
+    if (!requireAdminAuth(req, res)) return;
+    const secrets = readAppSecrets();
+    res.json({ok: true, pin: secrets?.appPin || ''});
+  });
+
+  app.post('/api/auth/pin', (req: Request, res: Response) => {
+    if (!requireAdminAuth(req, res)) return;
+    const pin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
+    if (!/^\d{4}$/.test(pin)) {
+      res.status(400).json({ok: false, error: 'App unlock PIN must be exactly 4 digits.'});
+      return;
+    }
+    const secrets = readAppSecrets();
+    if (!secrets) {
+      res.status(409).json({ok: false, error: 'Admin setup required first.'});
+      return;
+    }
+    secrets.appPin = pin;
+    saveAppSecrets(secrets);
+    broadcastSyncEvent('state', {pinChanged: true});
+    res.json({ok: true});
+  });
+
+  app.post('/api/auth/admin-password', (req: Request, res: Response) => {
+    if (!requireAdminAuth(req, res)) return;
+    const currentPassword =
+      typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    const nextPassword =
+      typeof req.body?.nextPassword === 'string' ? req.body.nextPassword : '';
+    const secrets = readAppSecrets();
+    if (!secrets) {
+      res.status(409).json({ok: false, error: 'Admin setup required first.'});
+      return;
+    }
+    const check = verifyAdminPasswordHash(currentPassword, secrets.adminPassHash);
+    if (!check.valid) {
+      res.status(400).json({ok: false, error: 'Current admin password is incorrect.'});
+      return;
+    }
+    if (nextPassword.trim().length < 6 || nextPassword.length > 256) {
+      res.status(400).json({
+        ok: false,
+        error: 'New password must be between 6 and 256 characters.',
+      });
+      return;
+    }
+    secrets.adminPassHash = hashAdminPassword(nextPassword);
+    saveAppSecrets(secrets);
+    revokeOtherAdminSessions(getBearerToken(req));
+    res.json({ok: true});
+  });
 
   app.get('/api/push/public-key', (_req: Request, res: Response) => {
     res.json({
@@ -524,34 +1311,79 @@ async function startServer() {
   });
 
   app.post('/api/push/subscribe', (req: Request, res: Response) => {
+    const rate = pushSubscribeLimiter.check(req);
+    if (!rate.allowed) {
+      res.status(429).json({ok: false, error: 'Too many subscription requests.'});
+      return;
+    }
+    pushSubscribeLimiter.recordHit(req);
+
     const body = req.body as {
       subscription?: PushSubscription;
       settings?: Partial<SchedulerSettings>;
     };
     const sub = body?.subscription;
-    if (!sub || !sub.endpoint || !sub.keys?.p256dh || !sub.keys?.auth) {
+    if (
+      !sub ||
+      !isSafePushEndpoint(sub.endpoint) ||
+      typeof sub.keys?.p256dh !== 'string' ||
+      sub.keys.p256dh.length < 16 ||
+      sub.keys.p256dh.length > 256 ||
+      typeof sub.keys?.auth !== 'string' ||
+      sub.keys.auth.length < 8 ||
+      sub.keys.auth.length > 128
+    ) {
       res.status(400).json({ok: false, error: 'Invalid push subscription.'});
       return;
     }
 
+    const sanitizedSub: PushSubscription = {
+      endpoint: sub.endpoint,
+      keys: {
+        p256dh: sub.keys.p256dh,
+        auth: sub.keys.auth,
+      },
+    };
+
     const existsIdx = store.subscriptions.findIndex(
-      (s) => s.endpoint === sub.endpoint,
+      (s) => s.endpoint === sanitizedSub.endpoint,
     );
     if (existsIdx >= 0) {
-      store.subscriptions[existsIdx] = sub;
+      store.subscriptions[existsIdx] = sanitizedSub;
     } else {
-      store.subscriptions.push(sub);
+      if (store.subscriptions.length >= MAX_PUSH_SUBSCRIPTIONS) {
+        store.subscriptions.shift();
+      }
+      store.subscriptions.push(sanitizedSub);
     }
 
-    if (body.settings) {
+    // Only allow authenticated admins to update global scheduler settings
+    if (body.settings && isValidAdminToken(getBearerToken(req))) {
+      const next = body.settings;
       store.settings = {
         ...store.settings,
-        ...body.settings,
-        anniversaryWishes:
-          Array.isArray(body.settings.anniversaryWishes) &&
-          body.settings.anniversaryWishes.length > 0
-            ? body.settings.anniversaryWishes
-            : store.settings.anniversaryWishes,
+        ...(typeof next.enabled === 'boolean' ? {enabled: next.enabled} : {}),
+        ...(typeof next.notificationTime === 'string' &&
+        /^\d{2}:\d{2}$/.test(next.notificationTime)
+          ? {notificationTime: next.notificationTime}
+          : {}),
+        ...(next.birthdayTitle
+          ? {birthdayTitle: clampString(next.birthdayTitle, 120, store.settings.birthdayTitle)}
+          : {}),
+        ...(next.birthdayMessage
+          ? {birthdayMessage: clampString(next.birthdayMessage, 1500, store.settings.birthdayMessage)}
+          : {}),
+        ...(next.anniversaryTitle
+          ? {anniversaryTitle: clampString(next.anniversaryTitle, 120, store.settings.anniversaryTitle)}
+          : {}),
+        ...(Array.isArray(next.anniversaryWishes) && next.anniversaryWishes.length > 0
+          ? {
+              anniversaryWishes: next.anniversaryWishes
+                .map((w) => (typeof w === 'string' ? w.trim().slice(0, 300) : ''))
+                .filter(Boolean)
+                .slice(0, 120),
+            }
+          : {}),
       };
     }
 
@@ -564,7 +1396,7 @@ async function startServer() {
 
   app.post('/api/push/unsubscribe', (req: Request, res: Response) => {
     const {endpoint} = req.body as {endpoint?: string};
-    if (endpoint) {
+    if (typeof endpoint === 'string' && endpoint.length > 0 && endpoint.length <= 1000) {
       store.subscriptions = store.subscriptions.filter(
         (s) => s.endpoint !== endpoint,
       );
@@ -574,49 +1406,89 @@ async function startServer() {
   });
 
   app.post('/api/push/settings', (req: Request, res: Response) => {
-    const next = req.body as Partial<SchedulerSettings>;
+    if (!requireAdminAuth(req, res)) return;
+    const next = (req.body || {}) as Partial<SchedulerSettings>;
+    const wishes = Array.isArray(next.anniversaryWishes)
+      ? next.anniversaryWishes
+          .map((w) => (typeof w === 'string' ? w.trim().slice(0, 300) : ''))
+          .filter(Boolean)
+          .slice(0, 120)
+      : [];
     store.settings = {
       ...store.settings,
       ...(typeof next.enabled === 'boolean' ? {enabled: next.enabled} : {}),
-      ...(next.notificationTime
+      ...(typeof next.notificationTime === 'string' &&
+      /^\d{2}:\d{2}$/.test(next.notificationTime)
         ? {notificationTime: next.notificationTime}
         : {}),
-      ...(next.birthdayTitle ? {birthdayTitle: next.birthdayTitle} : {}),
-      ...(next.birthdayMessage ? {birthdayMessage: next.birthdayMessage} : {}),
+      ...(next.birthdayTitle
+        ? {birthdayTitle: clampString(next.birthdayTitle, 120, store.settings.birthdayTitle)}
+        : {}),
+      ...(next.birthdayMessage
+        ? {birthdayMessage: clampString(next.birthdayMessage, 1500, store.settings.birthdayMessage)}
+        : {}),
       ...(next.anniversaryTitle
-        ? {anniversaryTitle: next.anniversaryTitle}
+        ? {anniversaryTitle: clampString(next.anniversaryTitle, 120, store.settings.anniversaryTitle)}
         : {}),
-      ...(Array.isArray(next.anniversaryWishes) &&
-      next.anniversaryWishes.length > 0
-        ? {anniversaryWishes: next.anniversaryWishes}
-        : {}),
+      ...(wishes.length > 0 ? {anniversaryWishes: wishes} : {}),
     };
     saveStore(store);
     res.json({ok: true, settings: store.settings});
   });
 
   app.post('/api/push/test', async (req: Request, res: Response) => {
-    const body = req.body as {
+    if (!requireAdminAuth(req, res)) return;
+    const rate = pushTestLimiter.check(req);
+    if (!rate.allowed) {
+      res.status(429).json({ok: false, error: 'Too many test notifications. Please wait a bit.'});
+      return;
+    }
+    pushTestLimiter.recordHit(req);
+
+    const body = (req.body || {}) as {
       type?: 'birthday' | 'anniversary' | 'test';
       title?: string;
       message?: string;
       subscription?: PushSubscription;
     };
 
-    const title =
-      body.title ||
-      (body.type === 'birthday'
+    let targetSub: PushSubscription | undefined;
+    if (body.subscription) {
+      if (
+        !isSafePushEndpoint(body.subscription.endpoint) ||
+        typeof body.subscription.keys?.p256dh !== 'string' ||
+        typeof body.subscription.keys?.auth !== 'string'
+      ) {
+        res.status(400).json({ok: false, error: 'Invalid target subscription.'});
+        return;
+      }
+      targetSub = {
+        endpoint: body.subscription.endpoint,
+        keys: {
+          p256dh: body.subscription.keys.p256dh,
+          auth: body.subscription.keys.auth,
+        },
+      };
+    }
+
+    const title = clampString(
+      body.title,
+      120,
+      body.type === 'birthday'
         ? store.settings.birthdayTitle
         : body.type === 'anniversary'
           ? store.settings.anniversaryTitle
-          : "Love Notification Test 💗");
-    const message =
-      body.message ||
-      (body.type === 'birthday'
+          : 'Love Notification Test 💗',
+    );
+    const message = clampString(
+      body.message,
+      500,
+      body.type === 'birthday'
         ? store.settings.birthdayMessage
         : body.type === 'anniversary'
           ? store.settings.anniversaryWishes[0]
-          : 'Web Push notifications are working for Anisha! 🌸');
+          : 'Web Push notifications are working for Anisha! 🌸',
+    );
 
     const result = await broadcastPush(
       {
@@ -635,13 +1507,14 @@ async function startServer() {
           type: body.type || 'test',
         },
       },
-      body.subscription,
+      targetSub,
     );
 
     res.json({ok: true, ...result});
   });
 
   app.get('/api/push/history', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
     const history = Object.entries(store.sentHistory)
       .map(([key, record]) => ({
         key,
@@ -658,6 +1531,7 @@ async function startServer() {
   });
 
   app.delete('/api/push/history/:key', (req: Request, res: Response) => {
+    if (!requireAdminAuth(req, res)) return;
     const rawKey = req.params.key;
     const key = Array.isArray(rawKey) ? rawKey[0] : rawKey;
     if (
@@ -673,6 +1547,7 @@ async function startServer() {
       delete store.sentHistory[key];
       saveStore(store);
       removed = true;
+      broadcastSyncEvent('push-history');
     }
     res.json({
       ok: true,
@@ -681,9 +1556,11 @@ async function startServer() {
     });
   });
 
-  app.delete('/api/push/history', (_req: Request, res: Response) => {
+  app.delete('/api/push/history', (req: Request, res: Response) => {
+    if (!requireAdminAuth(req, res)) return;
     store.sentHistory = {};
     saveStore(store);
+    broadcastSyncEvent('push-history');
     res.json({ok: true, sentCount: 0});
   });
 
@@ -726,12 +1603,13 @@ async function startServer() {
     const {tracksDir} = getScopePaths(scope);
     const lib = readAudioLibrary(scope);
     const meta = lib.tracks.find((t) => t.id === id);
-    const filePath = path.join(tracksDir, `${id}.bin`);
-    if (!meta || !fs.existsSync(filePath)) {
+    const filePath = safeResolveInDir(tracksDir, `${id}.bin`);
+    if (!meta || !filePath || !fs.existsSync(filePath)) {
       res.status(404).json({ok: false, error: 'Audio track not found.'});
       return;
     }
-    res.setHeader('Content-Type', meta.mimeType || 'audio/mpeg');
+    res.setHeader('Content-Type', normalizeAudioMime(meta.mimeType) || 'audio/mpeg');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.sendFile(filePath);
   });
@@ -740,6 +1618,7 @@ async function startServer() {
     '/api/audio',
     express.raw({type: '*/*', limit: '50mb'}),
     (req: Request, res: Response) => {
+      if (!requireAdminAuth(req, res)) return;
       const bodyBuffer = Buffer.isBuffer(req.body) ? req.body : null;
       if (!bodyBuffer || bodyBuffer.length === 0) {
         res.status(400).json({ok: false, error: 'Empty audio upload.'});
@@ -763,15 +1642,31 @@ async function startServer() {
         decodedName = rawNameHeader.replace(/\.[^/.]+$/, '').trim() || 'Our Song';
       }
 
-      const mimeType =
-        (req.header('x-audio-type') || req.header('content-type') || '').trim() ||
-        'audio/mpeg';
+      const mimeType = normalizeAudioMime(
+        req.header('x-audio-type') || req.header('content-type'),
+      );
+      if (!mimeType) {
+        res.status(400).json({ok: false, error: 'Unsupported audio file type.'});
+        return;
+      }
 
       const requestedId = (req.header('x-audio-id') || '').trim();
       const id =
         requestedId && /^[a-zA-Z0-9_-]{1,80}$/.test(requestedId)
           ? requestedId
           : `track_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+      const existingIdx = lib.tracks.findIndex((t) => t.id === id);
+      if (existingIdx < 0 && lib.tracks.length >= MAX_LIBRARY_ITEMS) {
+        res.status(400).json({ok: false, error: 'Audio library limit reached.'});
+        return;
+      }
+
+      const filePath = safeResolveInDir(tracksDir, `${id}.bin`);
+      if (!filePath) {
+        res.status(400).json({ok: false, error: 'Invalid track path.'});
+        return;
+      }
 
       const createdAt = Date.now();
       const trackMeta: StoredAudioTrackMeta = {
@@ -782,10 +1677,8 @@ async function startServer() {
         createdAt,
       };
 
-      const filePath = path.join(tracksDir, `${id}.bin`);
       fs.writeFileSync(filePath, bodyBuffer);
 
-      const existingIdx = lib.tracks.findIndex((t) => t.id === id);
       if (existingIdx >= 0) {
         lib.tracks[existingIdx] = trackMeta;
       } else {
@@ -793,6 +1686,7 @@ async function startServer() {
       }
       lib.activeTrackId = id;
       saveAudioLibrary(lib, scope);
+      broadcastSyncEvent('audio', {scope});
 
       const tracks = lib.tracks.map((t) => ({
         ...t,
@@ -811,6 +1705,7 @@ async function startServer() {
   );
 
   app.post('/api/audio/active', (req: Request, res: Response) => {
+    if (!requireAdminAuth(req, res)) return;
     const {trackId, scope: bodyScope} = req.body as {
       trackId?: string | null;
       scope?: AudioScope;
@@ -829,10 +1724,12 @@ async function startServer() {
       return;
     }
     saveAudioLibrary(lib, scope);
+    broadcastSyncEvent('audio', {scope});
     res.json({ok: true, scope, activeTrackId: lib.activeTrackId});
   });
 
   app.delete('/api/audio/:id', (req: Request, res: Response) => {
+    if (!requireAdminAuth(req, res)) return;
     const rawId = req.params.id;
     const id = Array.isArray(rawId) ? rawId[0] : rawId;
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
@@ -844,9 +1741,9 @@ async function startServer() {
     const {tracksDir} = getScopePaths(scope);
     const lib = readAudioLibrary(scope);
     lib.tracks = lib.tracks.filter((t) => t.id !== id);
-    const filePath = path.join(tracksDir, `${id}.bin`);
+    const filePath = safeResolveInDir(tracksDir, `${id}.bin`);
     try {
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
     } catch {
       // Ignore cleanup errors
     }
@@ -855,6 +1752,7 @@ async function startServer() {
       lib.activeTrackId = lib.tracks[0]?.id ?? null;
     }
     saveAudioLibrary(lib, scope);
+    broadcastSyncEvent('audio', {scope});
     res.json({
       ok: true,
       scope,
@@ -864,18 +1762,20 @@ async function startServer() {
   });
 
   app.delete('/api/audio', (req: Request, res: Response) => {
+    if (!requireAdminAuth(req, res)) return;
     const scope = resolveAudioScope(req.query.scope);
     const {tracksDir} = getScopePaths(scope);
     const lib = readAudioLibrary(scope);
     for (const t of lib.tracks) {
-      const filePath = path.join(tracksDir, `${t.id}.bin`);
+      const filePath = safeResolveInDir(tracksDir, `${t.id}.bin`);
       try {
-        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
       } catch {
         // Ignore
       }
     }
     saveAudioLibrary({activeTrackId: null, tracks: []}, scope);
+    broadcastSyncEvent('audio', {scope});
     res.json({ok: true, scope, hasAudio: false, activeTrackId: null, tracks: []});
   });
 
@@ -897,12 +1797,13 @@ async function startServer() {
     }
     const lib = readPhotoLibrary();
     const meta = lib.photos.find((p) => p.id === id);
-    const filePath = path.join(PHOTO_FILES_DIR, `${id}.bin`);
-    if (!meta || !fs.existsSync(filePath)) {
+    const filePath = safeResolveInDir(PHOTO_FILES_DIR, `${id}.bin`);
+    if (!meta || !filePath || !fs.existsSync(filePath)) {
       res.status(404).json({ok: false, error: 'Photo not found.'});
       return;
     }
-    res.setHeader('Content-Type', meta.imageMimeType || 'image/jpeg');
+    res.setHeader('Content-Type', normalizeImageMime(meta.imageMimeType) || 'image/jpeg');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.sendFile(filePath);
   });
@@ -916,12 +1817,13 @@ async function startServer() {
     }
     const lib = readPhotoLibrary();
     const meta = lib.photos.find((p) => p.id === id);
-    const filePath = path.join(PHOTO_AUDIO_DIR, `${id}.bin`);
-    if (!meta || !meta.hasMusic || !fs.existsSync(filePath)) {
+    const filePath = safeResolveInDir(PHOTO_AUDIO_DIR, `${id}.bin`);
+    if (!meta || !meta.hasMusic || !filePath || !fs.existsSync(filePath)) {
       res.status(404).json({ok: false, error: 'Attached photo song not found.'});
       return;
     }
-    res.setHeader('Content-Type', meta.musicMimeType || 'audio/mpeg');
+    res.setHeader('Content-Type', normalizeAudioMime(meta.musicMimeType || undefined) || 'audio/mpeg');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.sendFile(filePath);
   });
@@ -930,6 +1832,7 @@ async function startServer() {
     '/api/photos/image/:id',
     express.raw({type: '*/*', limit: '25mb'}),
     (req: Request, res: Response) => {
+      if (!requireAdminAuth(req, res)) return;
       const rawId = req.params.id;
       const id = Array.isArray(rawId) ? rawId[0] : rawId;
       if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
@@ -943,9 +1846,21 @@ async function startServer() {
         return;
       }
 
+      const imageMimeType = normalizeImageMime(
+        req.header('x-photo-mime') || req.header('content-type'),
+      );
+      if (!imageMimeType) {
+        res.status(400).json({ok: false, error: 'Unsupported image file type.'});
+        return;
+      }
+
       ensureAudioDirs();
       const lib = readPhotoLibrary();
       const existingIdx = lib.photos.findIndex((p) => p.id === id);
+      if (existingIdx < 0 && lib.photos.length >= MAX_LIBRARY_ITEMS) {
+        res.status(400).json({ok: false, error: 'Photo library limit reached.'});
+        return;
+      }
       const existing = existingIdx >= 0 ? lib.photos[existingIdx] : null;
 
       const title = decodeHeaderValue(
@@ -956,19 +1871,17 @@ async function startServer() {
         req.header('x-photo-caption'),
         existing?.caption || 'A sweet memory ♡',
       ).slice(0, 500);
-      const imageMimeType =
-        (
-          req.header('x-photo-mime') ||
-          req.header('content-type') ||
-          ''
-        ).trim() || 'image/jpeg';
       const createdRaw = Number(req.header('x-photo-created'));
       const createdAt =
         Number.isFinite(createdRaw) && createdRaw > 0
           ? createdRaw
           : existing?.createdAt || Date.now();
 
-      const filePath = path.join(PHOTO_FILES_DIR, `${id}.bin`);
+      const filePath = safeResolveInDir(PHOTO_FILES_DIR, `${id}.bin`);
+      if (!filePath) {
+        res.status(400).json({ok: false, error: 'Invalid photo path.'});
+        return;
+      }
       fs.writeFileSync(filePath, bodyBuffer);
 
       const nextMeta: StoredPhotoServerMeta = {
@@ -990,6 +1903,7 @@ async function startServer() {
         lib.photos.push(nextMeta);
       }
       savePhotoLibrary(lib);
+      broadcastSyncEvent('photos');
 
       res.json({
         ok: true,
@@ -1002,6 +1916,7 @@ async function startServer() {
     '/api/photos/audio/:id',
     express.raw({type: '*/*', limit: '50mb'}),
     (req: Request, res: Response) => {
+      if (!requireAdminAuth(req, res)) return;
       const rawId = req.params.id;
       const id = Array.isArray(rawId) ? rawId[0] : rawId;
       if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
@@ -1012,6 +1927,14 @@ async function startServer() {
       const bodyBuffer = Buffer.isBuffer(req.body) ? req.body : null;
       if (!bodyBuffer || bodyBuffer.length === 0) {
         res.status(400).json({ok: false, error: 'Empty audio upload.'});
+        return;
+      }
+
+      const musicMimeType = normalizeAudioMime(
+        req.header('x-music-mime') || req.header('content-type'),
+      );
+      if (!musicMimeType) {
+        res.status(400).json({ok: false, error: 'Unsupported audio file type.'});
         return;
       }
 
@@ -1028,15 +1951,13 @@ async function startServer() {
       )
         .replace(/\.[^/.]+$/, '')
         .slice(0, 120);
-      const musicMimeType =
-        (
-          req.header('x-music-mime') ||
-          req.header('content-type') ||
-          ''
-        ).trim() || 'audio/mpeg';
 
       ensureAudioDirs();
-      const filePath = path.join(PHOTO_AUDIO_DIR, `${id}.bin`);
+      const filePath = safeResolveInDir(PHOTO_AUDIO_DIR, `${id}.bin`);
+      if (!filePath) {
+        res.status(400).json({ok: false, error: 'Invalid audio path.'});
+        return;
+      }
       fs.writeFileSync(filePath, bodyBuffer);
 
       lib.photos[idx] = {
@@ -1047,6 +1968,7 @@ async function startServer() {
         musicSize: bodyBuffer.length,
       };
       savePhotoLibrary(lib);
+      broadcastSyncEvent('photos');
 
       res.json({
         ok: true,
@@ -1056,6 +1978,7 @@ async function startServer() {
   );
 
   app.patch('/api/photos/:id', (req: Request, res: Response) => {
+    if (!requireAdminAuth(req, res)) return;
     const rawId = req.params.id;
     const id = Array.isArray(rawId) ? rawId[0] : rawId;
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
@@ -1070,7 +1993,7 @@ async function startServer() {
       return;
     }
 
-    const body = req.body as {
+    const body = (req.body || {}) as {
       title?: string;
       caption?: string;
       musicTitle?: string;
@@ -1092,11 +2015,13 @@ async function startServer() {
           : existing.musicTitle,
     };
     savePhotoLibrary(lib);
+    broadcastSyncEvent('photos');
 
     res.json({ok: true, photo: serializeServerPhoto(lib.photos[idx])});
   });
 
   app.delete('/api/photos/audio/:id', (req: Request, res: Response) => {
+    if (!requireAdminAuth(req, res)) return;
     const rawId = req.params.id;
     const id = Array.isArray(rawId) ? rawId[0] : rawId;
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
@@ -1106,9 +2031,9 @@ async function startServer() {
 
     const lib = readPhotoLibrary();
     const idx = lib.photos.findIndex((p) => p.id === id);
-    const audioPath = path.join(PHOTO_AUDIO_DIR, `${id}.bin`);
+    const audioPath = safeResolveInDir(PHOTO_AUDIO_DIR, `${id}.bin`);
     try {
-      if (fs.existsSync(audioPath)) fs.unlinkSync(audioPath);
+      if (audioPath && fs.existsSync(audioPath)) fs.unlinkSync(audioPath);
     } catch {
       // Ignore cleanup errors
     }
@@ -1122,6 +2047,7 @@ async function startServer() {
         musicSize: 0,
       };
       savePhotoLibrary(lib);
+      broadcastSyncEvent('photos');
       res.json({ok: true, photo: serializeServerPhoto(lib.photos[idx])});
       return;
     }
@@ -1129,6 +2055,7 @@ async function startServer() {
   });
 
   app.delete('/api/photos/:id', (req: Request, res: Response) => {
+    if (!requireAdminAuth(req, res)) return;
     const rawId = req.params.id;
     const id = Array.isArray(rawId) ? rawId[0] : rawId;
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
@@ -1139,13 +2066,14 @@ async function startServer() {
     const lib = readPhotoLibrary();
     lib.photos = lib.photos.filter((p) => p.id !== id);
     savePhotoLibrary(lib);
+    broadcastSyncEvent('photos');
 
     for (const filePath of [
-      path.join(PHOTO_FILES_DIR, `${id}.bin`),
-      path.join(PHOTO_AUDIO_DIR, `${id}.bin`),
+      safeResolveInDir(PHOTO_FILES_DIR, `${id}.bin`),
+      safeResolveInDir(PHOTO_AUDIO_DIR, `${id}.bin`),
     ]) {
       try {
-        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
       } catch {
         // Ignore cleanup errors
       }
@@ -1159,13 +2087,14 @@ async function startServer() {
     '/api/upload/chunk',
     express.raw({type: '*/*', limit: '16mb'}),
     (req: Request, res: Response) => {
+      if (!requireAdminAuth(req, res)) return;
       const uploadId = (req.header('x-upload-id') || '').trim();
       const chunkIdx = Number(req.header('x-chunk-index'));
       if (
         !/^[a-zA-Z0-9_-]{4,80}$/.test(uploadId) ||
         !Number.isInteger(chunkIdx) ||
         chunkIdx < 0 ||
-        chunkIdx > 200
+        chunkIdx > 20
       ) {
         res.status(400).json({ok: false, error: 'Invalid upload chunk metadata.'});
         return;
@@ -1178,17 +2107,27 @@ async function startServer() {
       }
 
       ensureAudioDirs();
-      const chunkDir = path.join(TMP_CHUNKS_DIR, uploadId);
+      const chunkDir = safeResolveInDir(TMP_CHUNKS_DIR, uploadId);
+      if (!chunkDir) {
+        res.status(400).json({ok: false, error: 'Invalid upload ID.'});
+        return;
+      }
       if (!fs.existsSync(chunkDir)) {
         fs.mkdirSync(chunkDir, {recursive: true});
       }
-      fs.writeFileSync(path.join(chunkDir, `${chunkIdx}.part`), bodyBuffer);
+      const partPath = safeResolveInDir(chunkDir, `${chunkIdx}.part`);
+      if (!partPath) {
+        res.status(400).json({ok: false, error: 'Invalid chunk path.'});
+        return;
+      }
+      fs.writeFileSync(partPath, bodyBuffer);
       res.json({ok: true, chunkIdx, bytes: bodyBuffer.length});
     },
   );
 
   app.post('/api/upload/commit', (req: Request, res: Response) => {
-    const body = req.body as {
+    if (!requireAdminAuth(req, res)) return;
+    const body = (req.body || {}) as {
       uploadId?: string;
       totalChunks?: number;
       target?: 'photo-image' | 'photo-audio' | 'library-audio';
@@ -1210,29 +2149,48 @@ async function startServer() {
       !/^[a-zA-Z0-9_-]{1,80}$/.test(id) ||
       !Number.isInteger(totalChunks) ||
       totalChunks < 1 ||
-      totalChunks > 200
+      totalChunks > 20
     ) {
       res.status(400).json({ok: false, error: 'Invalid chunk commit request.'});
       return;
     }
 
     ensureAudioDirs();
-    const chunkDir = path.join(TMP_CHUNKS_DIR, uploadId);
-    const buffers: Buffer[] = [];
-    for (let i = 0; i < totalChunks; i++) {
-      const partPath = path.join(chunkDir, `${i}.part`);
-      if (!fs.existsSync(partPath)) {
-        res.status(400).json({ok: false, error: `Missing upload chunk ${i}.`});
-        return;
-      }
-      buffers.push(fs.readFileSync(partPath));
+    const chunkDir = safeResolveInDir(TMP_CHUNKS_DIR, uploadId);
+    if (!chunkDir) {
+      res.status(400).json({ok: false, error: 'Invalid upload path.'});
+      return;
     }
 
-    const fullBuffer = Buffer.concat(buffers);
+    let fullBuffer: Buffer;
     try {
-      fs.rmSync(chunkDir, {recursive: true, force: true});
-    } catch {
-      // Ignore temp cleanup errors
+      const buffers: Buffer[] = [];
+      let totalBytes = 0;
+      const maxAllowed =
+        body.target === 'photo-image'
+          ? MAX_IMAGE_UPLOAD_BYTES
+          : MAX_AUDIO_UPLOAD_BYTES;
+      for (let i = 0; i < totalChunks; i++) {
+        const partPath = safeResolveInDir(chunkDir, `${i}.part`);
+        if (!partPath || !fs.existsSync(partPath)) {
+          res.status(400).json({ok: false, error: `Missing upload chunk ${i}.`});
+          return;
+        }
+        const chunk = fs.readFileSync(partPath);
+        totalBytes += chunk.length;
+        if (totalBytes > maxAllowed) {
+          res.status(413).json({ok: false, error: 'Combined upload exceeds size limit.'});
+          return;
+        }
+        buffers.push(chunk);
+      }
+      fullBuffer = Buffer.concat(buffers);
+    } finally {
+      try {
+        fs.rmSync(chunkDir, {recursive: true, force: true});
+      } catch {
+        // Ignore temp cleanup errors
+      }
     }
 
     if (fullBuffer.length === 0) {
@@ -1241,12 +2199,26 @@ async function startServer() {
     }
 
     if (body.target === 'library-audio') {
+      const mimeType = normalizeAudioMime(body.mimeType);
+      if (!mimeType) {
+        res.status(400).json({ok: false, error: 'Unsupported audio file type.'});
+        return;
+      }
       const scope = resolveAudioScope(body.scope);
       const {tracksDir} = getScopePaths(scope);
       const lib = readAudioLibrary(scope);
+      const existingIdx = lib.tracks.findIndex((t) => t.id === id);
+      if (existingIdx < 0 && lib.tracks.length >= MAX_LIBRARY_ITEMS) {
+        res.status(400).json({ok: false, error: 'Audio library limit reached.'});
+        return;
+      }
+      const filePath = safeResolveInDir(tracksDir, `${id}.bin`);
+      if (!filePath) {
+        res.status(400).json({ok: false, error: 'Invalid track path.'});
+        return;
+      }
       const cleanName =
         (body.name || 'Our Song').replace(/\.[^/.]+$/, '').trim() || 'Our Song';
-      const mimeType = (body.mimeType || '').trim() || 'audio/mpeg';
       const trackMeta: StoredAudioTrackMeta = {
         id,
         name: cleanName.slice(0, 120),
@@ -1254,8 +2226,7 @@ async function startServer() {
         size: fullBuffer.length,
         createdAt: Date.now(),
       };
-      fs.writeFileSync(path.join(tracksDir, `${id}.bin`), fullBuffer);
-      const existingIdx = lib.tracks.findIndex((t) => t.id === id);
+      fs.writeFileSync(filePath, fullBuffer);
       if (existingIdx >= 0) {
         lib.tracks[existingIdx] = trackMeta;
       } else {
@@ -1263,6 +2234,7 @@ async function startServer() {
       }
       lib.activeTrackId = id;
       saveAudioLibrary(lib, scope);
+      broadcastSyncEvent('audio', {scope});
       res.json({
         ok: true,
         scope,
@@ -1274,8 +2246,22 @@ async function startServer() {
     }
 
     if (body.target === 'photo-image') {
+      const imageMimeType = normalizeImageMime(body.mimeType);
+      if (!imageMimeType) {
+        res.status(400).json({ok: false, error: 'Unsupported image file type.'});
+        return;
+      }
       const lib = readPhotoLibrary();
       const existingIdx = lib.photos.findIndex((p) => p.id === id);
+      if (existingIdx < 0 && lib.photos.length >= MAX_LIBRARY_ITEMS) {
+        res.status(400).json({ok: false, error: 'Photo library limit reached.'});
+        return;
+      }
+      const filePath = safeResolveInDir(PHOTO_FILES_DIR, `${id}.bin`);
+      if (!filePath) {
+        res.status(400).json({ok: false, error: 'Invalid photo path.'});
+        return;
+      }
       const existing = existingIdx >= 0 ? lib.photos[existingIdx] : null;
       const title =
         (body.title || existing?.title || 'Sweet Memory').trim().slice(0, 120) ||
@@ -1284,7 +2270,6 @@ async function startServer() {
         (body.caption || existing?.caption || 'A sweet memory ♡')
           .trim()
           .slice(0, 500) || 'A sweet memory ♡';
-      const imageMimeType = (body.mimeType || '').trim() || 'image/jpeg';
       const createdAt =
         typeof body.createdAt === 'number' &&
         Number.isFinite(body.createdAt) &&
@@ -1292,7 +2277,7 @@ async function startServer() {
           ? body.createdAt
           : existing?.createdAt || Date.now();
 
-      fs.writeFileSync(path.join(PHOTO_FILES_DIR, `${id}.bin`), fullBuffer);
+      fs.writeFileSync(filePath, fullBuffer);
       const nextMeta: StoredPhotoServerMeta = {
         id,
         title,
@@ -1311,15 +2296,26 @@ async function startServer() {
         lib.photos.push(nextMeta);
       }
       savePhotoLibrary(lib);
+      broadcastSyncEvent('photos');
       res.json({ok: true, photo: serializeServerPhoto(nextMeta)});
       return;
     }
 
     if (body.target === 'photo-audio') {
+      const musicMimeType = normalizeAudioMime(body.mimeType);
+      if (!musicMimeType) {
+        res.status(400).json({ok: false, error: 'Unsupported audio file type.'});
+        return;
+      }
       const lib = readPhotoLibrary();
       const idx = lib.photos.findIndex((p) => p.id === id);
       if (idx < 0) {
         res.status(404).json({ok: false, error: 'Photo record not found.'});
+        return;
+      }
+      const filePath = safeResolveInDir(PHOTO_AUDIO_DIR, `${id}.bin`);
+      if (!filePath) {
+        res.status(400).json({ok: false, error: 'Invalid audio path.'});
         return;
       }
       const musicTitle =
@@ -1327,8 +2323,7 @@ async function startServer() {
           .replace(/\.[^/.]+$/, '')
           .trim()
           .slice(0, 120) || 'Our Special Song';
-      const musicMimeType = (body.mimeType || '').trim() || 'audio/mpeg';
-      fs.writeFileSync(path.join(PHOTO_AUDIO_DIR, `${id}.bin`), fullBuffer);
+      fs.writeFileSync(filePath, fullBuffer);
       lib.photos[idx] = {
         ...lib.photos[idx],
         hasMusic: true,
@@ -1337,6 +2332,7 @@ async function startServer() {
         musicSize: fullBuffer.length,
       };
       savePhotoLibrary(lib);
+      broadcastSyncEvent('photos');
       res.json({ok: true, photo: serializeServerPhoto(lib.photos[idx])});
       return;
     }
@@ -1355,7 +2351,7 @@ async function startServer() {
         next(err);
         return;
       }
-      const errObj = err as {status?: number; type?: string; message?: string};
+      const errObj = err as {status?: number; type?: string};
       const status =
         typeof errObj?.status === 'number' && errObj.status >= 400
           ? errObj.status
@@ -1364,7 +2360,12 @@ async function startServer() {
             : 500;
       res.status(status).json({
         ok: false,
-        error: errObj?.message || 'Server upload error.',
+        error:
+          status === 413
+            ? 'File is too large.'
+            : status >= 500
+              ? 'Unexpected server error.'
+              : 'Invalid request.',
       });
     },
   );
