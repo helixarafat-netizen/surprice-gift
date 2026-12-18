@@ -147,8 +147,27 @@ export function BreakBricksGame() {
   }, [muted]);
 
   useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden || document.visibilityState === 'hidden') {
+        if (stateRef.current === 'PLAYING') {
+          stateRef.current = 'PAUSED';
+          setGameState('PAUSED');
+        }
+        if (audioCtxRef.current && audioCtxRef.current.state === 'running') {
+          void audioCtxRef.current.suspend();
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onVisibility);
     return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onVisibility);
       if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
     };
   }, []);
 

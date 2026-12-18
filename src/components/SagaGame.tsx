@@ -320,6 +320,26 @@ export function SagaGame() {
     mutedRef.current = muted;
   }, [muted]);
 
+  useEffect(() => {
+    const onHide = () => {
+      if (document.hidden || document.visibilityState === 'hidden') {
+        if (audioCtxRef.current && audioCtxRef.current.state === 'running') {
+          void audioCtxRef.current.suspend();
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', onHide);
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
+    };
+  }, []);
+
   const levelCfg = useMemo(() => getLevelConfig(level), [level]);
   const levelScore = Math.max(0, score - levelStartScore);
   const progressPct = Math.min(

@@ -38,7 +38,20 @@ export function DiarySection({
   const [jumpInput, setJumpInput] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const saveTimerRef = useRef<number | null>(null);
+  const pendingSavePageRef = useRef<DiaryPage | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const flushPendingSave = useCallback(() => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = pendingSavePageRef.current;
+    if (pending) {
+      pendingSavePageRef.current = null;
+      void saveDiaryPage(pending);
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -48,13 +61,20 @@ export function DiarySection({
       setCurrentPageNum(1);
       setLoading(false);
     });
-    return () => {
-      active = false;
-      if (saveTimerRef.current) {
-        window.clearTimeout(saveTimerRef.current);
+    const onHide = () => {
+      if (document.hidden || document.visibilityState === 'hidden') {
+        flushPendingSave();
       }
     };
-  }, []);
+    window.addEventListener('pagehide', flushPendingSave);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      active = false;
+      window.removeEventListener('pagehide', flushPendingSave);
+      document.removeEventListener('visibilitychange', onHide);
+      flushPendingSave();
+    };
+  }, [flushPendingSave]);
 
   const totalPages = pages.length;
   const activePage = useMemo(() => {
@@ -71,11 +91,15 @@ export function DiarySection({
 
   const persistPageSoon = useCallback((updatedPage: DiaryPage) => {
     setSaveState('saving');
+    pendingSavePageRef.current = updatedPage;
     if (saveTimerRef.current) {
       window.clearTimeout(saveTimerRef.current);
     }
     saveTimerRef.current = window.setTimeout(() => {
-      void saveDiaryPage(updatedPage).then(() => {
+      saveTimerRef.current = null;
+      const pending = pendingSavePageRef.current;
+      pendingSavePageRef.current = null;
+      void saveDiaryPage(pending ?? updatedPage).then(() => {
         setSaveState('saved');
       });
     }, 320);
@@ -163,7 +187,7 @@ export function DiarySection({
     setConfirmDelete(false);
     await saveAllDiaryPages(filtered);
     onToast(`Removed page · Now on Page ${nextNum}`);
-  }, [activePage, pages, currentPageNum, onToast]);
+  }, [isAdmin, activePage, pages, currentPageNum, onToast]);
 
   const filteredIndexPages = useMemo(() => {
     const q = indexQuery.trim().toLowerCase();

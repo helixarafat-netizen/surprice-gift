@@ -77,6 +77,26 @@ export function PianoGame() {
     mutedRef.current = muted;
   }, [muted]);
 
+  useEffect(() => {
+    const onHide = () => {
+      if (document.hidden || document.visibilityState === 'hidden') {
+        if (audioCtxRef.current && audioCtxRef.current.state === 'running') {
+          void audioCtxRef.current.suspend();
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', onHide);
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
+    };
+  }, []);
+
   const playPianoNote = useCallback((freq: number, duration = 0.45) => {
     if (mutedRef.current) return;
     try {

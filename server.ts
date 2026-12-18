@@ -28,6 +28,7 @@ const WELCOME_AUDIO_TRACKS_DIR = path.join(DATA_DIR, 'welcome-audio-tracks');
 const PHOTO_LIBRARY_PATH = path.join(DATA_DIR, 'photo-library.json');
 const PHOTO_FILES_DIR = path.join(DATA_DIR, 'photo-files');
 const PHOTO_AUDIO_DIR = path.join(DATA_DIR, 'photo-audio-files');
+const TMP_CHUNKS_DIR = path.join(DATA_DIR, 'tmp-chunks');
 
 type AudioScope = 'music' | 'welcome';
 
@@ -92,6 +93,9 @@ function ensureAudioDirs(): void {
   }
   if (!fs.existsSync(PHOTO_AUDIO_DIR)) {
     fs.mkdirSync(PHOTO_AUDIO_DIR, {recursive: true});
+  }
+  if (!fs.existsSync(TMP_CHUNKS_DIR)) {
+    fs.mkdirSync(TMP_CHUNKS_DIR, {recursive: true});
   }
 }
 
@@ -1150,6 +1154,221 @@ async function startServer() {
     res.json({ok: true});
   });
 
+  // ==================== CHUNKED UPLOAD FALLBACK (FOR LARGE FILES) ====================
+  app.post(
+    '/api/upload/chunk',
+    express.raw({type: '*/*', limit: '16mb'}),
+    (req: Request, res: Response) => {
+      const uploadId = (req.header('x-upload-id') || '').trim();
+      const chunkIdx = Number(req.header('x-chunk-index'));
+      if (
+        !/^[a-zA-Z0-9_-]{4,80}$/.test(uploadId) ||
+        !Number.isInteger(chunkIdx) ||
+        chunkIdx < 0 ||
+        chunkIdx > 200
+      ) {
+        res.status(400).json({ok: false, error: 'Invalid upload chunk metadata.'});
+        return;
+      }
+
+      const bodyBuffer = Buffer.isBuffer(req.body) ? req.body : null;
+      if (!bodyBuffer || bodyBuffer.length === 0) {
+        res.status(400).json({ok: false, error: 'Empty chunk payload.'});
+        return;
+      }
+
+      ensureAudioDirs();
+      const chunkDir = path.join(TMP_CHUNKS_DIR, uploadId);
+      if (!fs.existsSync(chunkDir)) {
+        fs.mkdirSync(chunkDir, {recursive: true});
+      }
+      fs.writeFileSync(path.join(chunkDir, `${chunkIdx}.part`), bodyBuffer);
+      res.json({ok: true, chunkIdx, bytes: bodyBuffer.length});
+    },
+  );
+
+  app.post('/api/upload/commit', (req: Request, res: Response) => {
+    const body = req.body as {
+      uploadId?: string;
+      totalChunks?: number;
+      target?: 'photo-image' | 'photo-audio' | 'library-audio';
+      id?: string;
+      scope?: AudioScope;
+      name?: string;
+      title?: string;
+      caption?: string;
+      musicTitle?: string;
+      mimeType?: string;
+      createdAt?: number;
+    };
+
+    const uploadId = (body.uploadId || '').trim();
+    const id = (body.id || '').trim();
+    const totalChunks = Number(body.totalChunks);
+    if (
+      !/^[a-zA-Z0-9_-]{4,80}$/.test(uploadId) ||
+      !/^[a-zA-Z0-9_-]{1,80}$/.test(id) ||
+      !Number.isInteger(totalChunks) ||
+      totalChunks < 1 ||
+      totalChunks > 200
+    ) {
+      res.status(400).json({ok: false, error: 'Invalid chunk commit request.'});
+      return;
+    }
+
+    ensureAudioDirs();
+    const chunkDir = path.join(TMP_CHUNKS_DIR, uploadId);
+    const buffers: Buffer[] = [];
+    for (let i = 0; i < totalChunks; i++) {
+      const partPath = path.join(chunkDir, `${i}.part`);
+      if (!fs.existsSync(partPath)) {
+        res.status(400).json({ok: false, error: `Missing upload chunk ${i}.`});
+        return;
+      }
+      buffers.push(fs.readFileSync(partPath));
+    }
+
+    const fullBuffer = Buffer.concat(buffers);
+    try {
+      fs.rmSync(chunkDir, {recursive: true, force: true});
+    } catch {
+      // Ignore temp cleanup errors
+    }
+
+    if (fullBuffer.length === 0) {
+      res.status(400).json({ok: false, error: 'Combined upload is empty.'});
+      return;
+    }
+
+    if (body.target === 'library-audio') {
+      const scope = resolveAudioScope(body.scope);
+      const {tracksDir} = getScopePaths(scope);
+      const lib = readAudioLibrary(scope);
+      const cleanName =
+        (body.name || 'Our Song').replace(/\.[^/.]+$/, '').trim() || 'Our Song';
+      const mimeType = (body.mimeType || '').trim() || 'audio/mpeg';
+      const trackMeta: StoredAudioTrackMeta = {
+        id,
+        name: cleanName.slice(0, 120),
+        mimeType,
+        size: fullBuffer.length,
+        createdAt: Date.now(),
+      };
+      fs.writeFileSync(path.join(tracksDir, `${id}.bin`), fullBuffer);
+      const existingIdx = lib.tracks.findIndex((t) => t.id === id);
+      if (existingIdx >= 0) {
+        lib.tracks[existingIdx] = trackMeta;
+      } else {
+        lib.tracks.push(trackMeta);
+      }
+      lib.activeTrackId = id;
+      saveAudioLibrary(lib, scope);
+      res.json({
+        ok: true,
+        scope,
+        hasAudio: true,
+        track: {...trackMeta, url: buildTrackUrl(id, scope)},
+        activeTrackId: lib.activeTrackId,
+      });
+      return;
+    }
+
+    if (body.target === 'photo-image') {
+      const lib = readPhotoLibrary();
+      const existingIdx = lib.photos.findIndex((p) => p.id === id);
+      const existing = existingIdx >= 0 ? lib.photos[existingIdx] : null;
+      const title =
+        (body.title || existing?.title || 'Sweet Memory').trim().slice(0, 120) ||
+        'Sweet Memory';
+      const caption =
+        (body.caption || existing?.caption || 'A sweet memory ♡')
+          .trim()
+          .slice(0, 500) || 'A sweet memory ♡';
+      const imageMimeType = (body.mimeType || '').trim() || 'image/jpeg';
+      const createdAt =
+        typeof body.createdAt === 'number' &&
+        Number.isFinite(body.createdAt) &&
+        body.createdAt > 0
+          ? body.createdAt
+          : existing?.createdAt || Date.now();
+
+      fs.writeFileSync(path.join(PHOTO_FILES_DIR, `${id}.bin`), fullBuffer);
+      const nextMeta: StoredPhotoServerMeta = {
+        id,
+        title,
+        caption,
+        imageMimeType,
+        imageSize: fullBuffer.length,
+        hasMusic: existing?.hasMusic ?? false,
+        musicTitle: existing?.musicTitle ?? '',
+        musicMimeType: existing?.musicMimeType ?? null,
+        musicSize: existing?.musicSize ?? 0,
+        createdAt,
+      };
+      if (existingIdx >= 0) {
+        lib.photos[existingIdx] = nextMeta;
+      } else {
+        lib.photos.push(nextMeta);
+      }
+      savePhotoLibrary(lib);
+      res.json({ok: true, photo: serializeServerPhoto(nextMeta)});
+      return;
+    }
+
+    if (body.target === 'photo-audio') {
+      const lib = readPhotoLibrary();
+      const idx = lib.photos.findIndex((p) => p.id === id);
+      if (idx < 0) {
+        res.status(404).json({ok: false, error: 'Photo record not found.'});
+        return;
+      }
+      const musicTitle =
+        (body.musicTitle || 'Our Special Song')
+          .replace(/\.[^/.]+$/, '')
+          .trim()
+          .slice(0, 120) || 'Our Special Song';
+      const musicMimeType = (body.mimeType || '').trim() || 'audio/mpeg';
+      fs.writeFileSync(path.join(PHOTO_AUDIO_DIR, `${id}.bin`), fullBuffer);
+      lib.photos[idx] = {
+        ...lib.photos[idx],
+        hasMusic: true,
+        musicTitle,
+        musicMimeType,
+        musicSize: fullBuffer.length,
+      };
+      savePhotoLibrary(lib);
+      res.json({ok: true, photo: serializeServerPhoto(lib.photos[idx])});
+      return;
+    }
+
+    res.status(400).json({ok: false, error: 'Unsupported upload target.'});
+  });
+
+  app.use(
+    (
+      err: unknown,
+      req: Request,
+      res: Response,
+      next: express.NextFunction,
+    ) => {
+      if (!req.path.startsWith('/api/')) {
+        next(err);
+        return;
+      }
+      const errObj = err as {status?: number; type?: string; message?: string};
+      const status =
+        typeof errObj?.status === 'number' && errObj.status >= 400
+          ? errObj.status
+          : errObj?.type === 'entity.too.large'
+            ? 413
+            : 500;
+      res.status(status).json({
+        ok: false,
+        error: errObj?.message || 'Server upload error.',
+      });
+    },
+  );
+
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.join(ROOT_DIR, 'dist');
     app.use(express.static(distPath));
@@ -1163,6 +1382,20 @@ async function startServer() {
       appType: 'spa',
     });
     app.use(vite.middlewares);
+  }
+
+  ensureAudioDirs();
+  try {
+    const cutoffMs = Date.now() - 60 * 60 * 1000;
+    for (const entry of fs.readdirSync(TMP_CHUNKS_DIR)) {
+      const fullPath = path.join(TMP_CHUNKS_DIR, entry);
+      const stat = fs.statSync(fullPath);
+      if (stat.mtimeMs < cutoffMs) {
+        fs.rmSync(fullPath, {recursive: true, force: true});
+      }
+    }
+  } catch {
+    // Ignore temp chunk sweep errors
   }
 
   app.listen(PORT, '0.0.0.0', () => {

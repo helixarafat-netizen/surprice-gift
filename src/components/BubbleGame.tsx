@@ -234,6 +234,26 @@ export function BubbleGame() {
     mutedRef.current = muted;
   }, [muted]);
 
+  useEffect(() => {
+    const onHide = () => {
+      if (document.hidden || document.visibilityState === 'hidden') {
+        if (audioCtxRef.current && audioCtxRef.current.state === 'running') {
+          void audioCtxRef.current.suspend();
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', onHide);
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
+    };
+  }, []);
+
   const playSound = useCallback(
     (freq: number, endFreq: number, dur = 0.11, type: OscillatorType = 'sine') => {
       if (mutedRef.current) return;

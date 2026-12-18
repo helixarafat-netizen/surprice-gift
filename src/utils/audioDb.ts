@@ -1,3 +1,5 @@
+import {readBlobAsArrayBuffer} from './photoDb';
+
 export type AudioLibraryScope = 'music' | 'welcome';
 
 export interface MusicTrackItem {
@@ -230,28 +232,109 @@ function recordToMusicItem(record: StoredPlaylistRecord): MusicTrackItem | null 
   };
 }
 
-async function uploadBufferToServer(
+const CHUNK_THRESHOLD_BYTES = 15 * 1024 * 1024;
+const CHUNK_SIZE_BYTES = 8 * 1024 * 1024;
+
+function sanitizeAudioMime(raw: string | undefined): string {
+  const cleaned = (raw || '').split(';')[0].trim();
+  if (!cleaned || /[^\x20-\x7e]/.test(cleaned)) {
+    return 'audio/mpeg';
+  }
+  return cleaned;
+}
+
+async function uploadBufferInChunks(
   id: string,
   buffer: ArrayBuffer,
   name: string,
   mimeType: string,
   scope: AudioLibraryScope,
-): Promise<boolean> {
+): Promise<{ok: boolean; error?: string}> {
+  const uploadId = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const totalChunks = Math.max(1, Math.ceil(buffer.byteLength / CHUNK_SIZE_BYTES));
+
+  for (let i = 0; i < totalChunks; i++) {
+    const start = i * CHUNK_SIZE_BYTES;
+    const end = Math.min(buffer.byteLength, start + CHUNK_SIZE_BYTES);
+    const chunkRes = await fetch('/api/upload/chunk', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'x-upload-id': uploadId,
+        'x-chunk-index': String(i),
+      },
+      body: buffer.slice(start, end),
+    });
+    if (!chunkRes.ok) {
+      return {ok: false, error: 'Audio upload chunk failed.'};
+    }
+  }
+
+  const commitRes = await fetch('/api/upload/commit', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      target: 'library-audio',
+      uploadId,
+      totalChunks,
+      id,
+      scope,
+      name,
+      mimeType,
+    }),
+  });
+  if (!commitRes.ok) {
+    return {ok: false, error: 'Could not finalize audio upload.'};
+  }
+  return {ok: true};
+}
+
+async function uploadBufferToServer(
+  id: string,
+  buffer: ArrayBuffer | Blob,
+  name: string,
+  mimeType: string,
+  scope: AudioLibraryScope,
+): Promise<{ok: boolean; error?: string}> {
   try {
+    const safeMime = sanitizeAudioMime(mimeType);
+    const buf =
+      buffer instanceof ArrayBuffer
+        ? buffer
+        : await readBlobAsArrayBuffer(buffer);
+    const size = buf ? buf.byteLength : buffer instanceof Blob ? buffer.size : 0;
+
+    if (buf && buf.byteLength > CHUNK_THRESHOLD_BYTES) {
+      return await uploadBufferInChunks(id, buf, name, safeMime, scope);
+    }
+
     const res = await fetch(`/api/audio?scope=${encodeURIComponent(scope)}`, {
       method: 'POST',
       headers: {
-        'Content-Type': mimeType || 'audio/mpeg',
+        'Content-Type': 'application/octet-stream',
         'x-audio-id': id,
-        'x-audio-name': encodeURIComponent(name),
-        'x-audio-type': mimeType || 'audio/mpeg',
+        'x-audio-name': encodeURIComponent(name.slice(0, 120)),
+        'x-audio-type': safeMime,
         'x-audio-scope': scope,
       },
-      body: buffer,
+      body: buf ?? buffer,
     });
-    return res.ok;
+    if (!res.ok && res.status === 413 && buf && size > 0) {
+      return await uploadBufferInChunks(id, buf, name, safeMime, scope);
+    }
+    if (!res.ok) {
+      let msg = 'Could not save audio on server.';
+      try {
+        const data = (await res.json()) as {error?: string};
+        if (data?.error) msg = data.error;
+      } catch {
+        // Ignore parse error
+      }
+      return {ok: false, error: msg};
+    }
+    return {ok: true};
   } catch {
-    return false;
+    return {ok: false, error: 'Network error while saving audio.'};
   }
 }
 
@@ -266,28 +349,48 @@ export async function saveAudioTrackToLibrary(
 ): Promise<{
   savedLocally: boolean;
   savedOnServer: boolean;
+  error?: string;
 }> {
   const cleanName = file.name.replace(/\.[^/.]+$/, '').trim() || 'Our Song';
-  const mimeType = file.type || 'audio/mpeg';
+  const mimeType = sanitizeAudioMime(file.type);
   const createdAt = Date.now();
-  const buffer = await file.arrayBuffer();
+  const buffer = await readBlobAsArrayBuffer(file);
 
-  const record: StoredPlaylistRecord = {
-    id: trackId,
-    data: buffer,
-    type: mimeType,
-    name: cleanName,
-    size: buffer.byteLength,
-    createdAt,
-  };
+  const record: StoredPlaylistRecord = buffer
+    ? {
+        id: trackId,
+        data: buffer,
+        type: mimeType,
+        name: cleanName,
+        size: buffer.byteLength,
+        createdAt,
+      }
+    : {
+        id: trackId,
+        blob: file,
+        type: mimeType,
+        name: cleanName,
+        size: file.size,
+        createdAt,
+      };
 
   writeLocalActiveTrackId(trackId, scope);
-  const [savedLocally, savedOnServer] = await Promise.all([
+  const [savedLocally, serverRes] = await Promise.all([
     putPlaylistRecord(record, scope),
-    uploadBufferToServer(trackId, buffer, cleanName, mimeType, scope),
+    uploadBufferToServer(
+      trackId,
+      buffer ?? file,
+      cleanName,
+      mimeType,
+      scope,
+    ),
   ]);
 
-  return {savedLocally, savedOnServer};
+  return {
+    savedLocally,
+    savedOnServer: serverRes.ok,
+    error: serverRes.error,
+  };
 }
 
 export async function setActiveAudioTrack(

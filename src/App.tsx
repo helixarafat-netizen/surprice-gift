@@ -279,9 +279,34 @@ export default function App() {
     setBackgroundTheme('romantic');
   }, [setBackgroundTheme]);
 
-  // Show special day popup automatically once per session when unlocked on Feb 10 or 23rd
+  // Show special day popup automatically once per session when unlocked on Feb 10 or 23rd (or notification launch param)
   useEffect(() => {
     if (stage !== 'unlocked') return;
+    let querySpecial: SpecialDayType | null = null;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const sp = params.get('special');
+      if (sp === 'birthday' || sp === 'anniversary') {
+        querySpecial = sp;
+        params.delete('special');
+        const nextSearch = params.toString();
+        const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+        window.history.replaceState(null, '', nextUrl);
+      }
+    } catch {
+      // Ignore URL parsing errors
+    }
+
+    if (querySpecial === 'birthday') {
+      openBirthdayExperience();
+      return;
+    }
+    if (querySpecial === 'anniversary') {
+      setActivePage('calendar');
+      openSpecialPopupForType('anniversary');
+      return;
+    }
+
     const todaySpecial = getTodaySpecialDay();
     if (!todaySpecial) return;
     const dhaka = getDhakaNow();
@@ -293,7 +318,7 @@ export default function App() {
       // Proceed even if sessionStorage is restricted
     }
     openSpecialPopupForType(todaySpecial);
-  }, [stage, openSpecialPopupForType]);
+  }, [stage, openSpecialPopupForType, openBirthdayExperience]);
 
   // Periodic Asia/Dhaka notification trigger check (with duplicate protection)
   useEffect(() => {
@@ -318,12 +343,15 @@ export default function App() {
       return;
     }
     const handleSwMessage = (event: MessageEvent) => {
-      const payload = event.data as {type?: string; url?: string} | undefined;
+      const payload = event.data as
+        | {type?: string; url?: string; data?: {url?: string}}
+        | undefined;
       if (payload?.type !== 'SPECIAL_DAY_NOTIFICATION_CLICK') return;
       if (stage !== 'unlocked') return;
-      if (payload.url?.includes('special=birthday')) {
+      const targetUrl = payload.data?.url || payload.url || '';
+      if (targetUrl.includes('special=birthday')) {
         openBirthdayExperience();
-      } else if (payload.url?.includes('special=anniversary')) {
+      } else if (targetUrl.includes('special=anniversary')) {
         setActivePage('calendar');
         openSpecialPopupForType('anniversary');
       }

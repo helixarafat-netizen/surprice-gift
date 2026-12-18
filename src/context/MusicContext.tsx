@@ -16,6 +16,7 @@ import {
   setActiveAudioTrack,
   syncAndLoadMusicLibrary,
 } from '../utils/audioDb';
+import {cloneFileToMemory} from '../utils/photoDb';
 import {type MelodyTheme, romanticMelody} from '../utils/romanticMelody';
 
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -397,6 +398,17 @@ export function MusicProvider({children}: {children: ReactNode}) {
       }
       setPhotoIsPlaying(false);
       setPhotoAutoplayBlocked(false);
+
+      // Pause any auxiliary preview or media elements
+      try {
+        document.querySelectorAll('audio, video').forEach((media) => {
+          if (media instanceof HTMLMediaElement && !media.paused) {
+            media.pause();
+          }
+        });
+      } catch {
+        // Ignore DOM errors during unload
+      }
     };
 
     const handleVisibilityChange = () => {
@@ -408,12 +420,14 @@ export function MusicProvider({children}: {children: ReactNode}) {
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('pagehide', stopAllAudioOnLeave);
     window.addEventListener('beforeunload', stopAllAudioOnLeave);
+    window.addEventListener('unload', stopAllAudioOnLeave);
     document.addEventListener('freeze', stopAllAudioOnLeave);
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', stopAllAudioOnLeave);
       window.removeEventListener('beforeunload', stopAllAudioOnLeave);
+      window.removeEventListener('unload', stopAllAudioOnLeave);
       document.removeEventListener('freeze', stopAllAudioOnLeave);
     };
   }, []);
@@ -496,6 +510,12 @@ export function MusicProvider({children}: {children: ReactNode}) {
       onLoadError: (msg: string) => void,
     ): Promise<boolean> => {
       if (!el || !nextSrc) return false;
+      const isPageHidden = () =>
+        document.hidden || document.visibilityState === 'hidden';
+      if (isPageHidden()) {
+        el.pause();
+        return false;
+      }
       el.volume = volume;
 
       const needsReload =
@@ -510,6 +530,10 @@ export function MusicProvider({children}: {children: ReactNode}) {
 
       try {
         await el.play();
+        if (isPageHidden()) {
+          el.pause();
+          return false;
+        }
         onSuccess();
         return true;
       } catch (err) {
@@ -528,8 +552,18 @@ export function MusicProvider({children}: {children: ReactNode}) {
             if (settled) return;
             settled = true;
             cleanup();
+            if (isPageHidden()) {
+              el.pause();
+              resolve(false);
+              return;
+            }
             el.play()
               .then(() => {
+                if (isPageHidden()) {
+                  el.pause();
+                  resolve(false);
+                  return;
+                }
                 onSuccess();
                 resolve(true);
               })
@@ -612,6 +646,11 @@ export function MusicProvider({children}: {children: ReactNode}) {
         backgroundAudioRef.current.pause();
       }
       setBgAudioPlaying(false);
+      if (document.hidden || document.visibilityState === 'hidden') {
+        romanticMelody.stop();
+        setBgMelodyPlaying(false);
+        return false;
+      }
       romanticMelody.setVolume(bgVolume);
       const started = romanticMelody.start(targetTheme);
       setBgMelodyPlaying(started);
@@ -765,7 +804,7 @@ export function MusicProvider({children}: {children: ReactNode}) {
           url,
           isBlobUrl: true,
         };
-        return {file, item};
+        return {filePromise: cloneFileToMemory(file), item};
       });
 
       const firstItem = pending[0].item;
@@ -793,25 +832,38 @@ export function MusicProvider({children}: {children: ReactNode}) {
       );
 
       const results = await Promise.all(
-        pending.map(({file, item}) =>
-          saveAudioTrackToLibrary(file, item.id, 'welcome'),
-        ),
+        pending.map(async ({filePromise, item}) => {
+          const safeFile = await filePromise;
+          return {
+            id: item.id,
+            ...(await saveAudioTrackToLibrary(safeFile, item.id, 'welcome')),
+          };
+        }),
       );
-      if (pending.length > 1) {
+
+      const savedIds = new Set(
+        results
+          .filter((r) => r.savedLocally || r.savedOnServer)
+          .map((r) => r.id),
+      );
+      if (savedIds.size === 0) {
+        const failedIds = new Set(pending.map((p) => p.item.id));
+        setBgTracks((prev) => prev.filter((t) => !failedIds.has(t.id)));
+        const firstErr = results.find((r) => r.error)?.error;
+        notify(firstErr || 'Could not save background music.');
+        return false;
+      }
+
+      if (pending.length > 1 && savedIds.has(firstItem.id)) {
         await setActiveAudioTrack(firstItem.id, 'welcome');
       }
 
-      const anySaved = results.some((r) => r.savedLocally || r.savedOnServer);
-      if (anySaved) {
-        notify(
-          pending.length > 1
-            ? `Added ${pending.length} background songs & saved permanently 🎵`
-            : 'Background music saved permanently & playing 🎵',
-        );
-      } else {
-        notify('Could not save background music. Please try again.');
-      }
-      return anySaved;
+      notify(
+        savedIds.size > 1
+          ? `Added ${savedIds.size} background songs & saved permanently 🎵`
+          : 'Background music saved permanently & playing 🎵',
+      );
+      return true;
     },
     [bgVolume, notify, playHtmlAudioElement],
   );
@@ -1099,7 +1151,7 @@ export function MusicProvider({children}: {children: ReactNode}) {
           url,
           isBlobUrl: true,
         };
-        return {file, item};
+        return {filePromise: cloneFileToMemory(file), item};
       });
 
       const firstItem = pending[0].item;
@@ -1113,25 +1165,38 @@ export function MusicProvider({children}: {children: ReactNode}) {
       void playPlaylistTrackItem(firstItem);
 
       const results = await Promise.all(
-        pending.map(({file, item}) =>
-          saveAudioTrackToLibrary(file, item.id, 'music'),
-        ),
+        pending.map(async ({filePromise, item}) => {
+          const safeFile = await filePromise;
+          return {
+            id: item.id,
+            ...(await saveAudioTrackToLibrary(safeFile, item.id, 'music')),
+          };
+        }),
       );
-      if (pending.length > 1) {
+
+      const savedIds = new Set(
+        results
+          .filter((r) => r.savedLocally || r.savedOnServer)
+          .map((r) => r.id),
+      );
+      if (savedIds.size === 0) {
+        const failedIds = new Set(pending.map((p) => p.item.id));
+        setPlaylistTracks((prev) => prev.filter((t) => !failedIds.has(t.id)));
+        const firstErr = results.find((r) => r.error)?.error;
+        notify(firstErr || 'Could not save playlist song.');
+        return false;
+      }
+
+      if (pending.length > 1 && savedIds.has(firstItem.id)) {
         await setActiveAudioTrack(firstItem.id, 'music');
       }
 
-      const anySaved = results.some((r) => r.savedLocally || r.savedOnServer);
-      if (anySaved) {
-        notify(
-          pending.length > 1
-            ? `Added ${pending.length} songs to Playlist & playing 🎧`
-            : 'Song added to Playlist & saved permanently 🎧',
-        );
-      } else {
-        notify('Could not save playlist song. Please try again.');
-      }
-      return anySaved;
+      notify(
+        savedIds.size > 1
+          ? `Added ${savedIds.size} songs to Playlist & playing 🎧`
+          : 'Song added to Playlist & saved permanently 🎧',
+      );
+      return true;
     },
     [notify, playPlaylistTrackItem],
   );

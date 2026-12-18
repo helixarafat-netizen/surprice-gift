@@ -24,6 +24,7 @@ import {useMusic} from '../context/MusicContext';
 import type {MusicTrackItem} from '../utils/audioDb';
 import {
   AUDIO_FILE_ACCEPT,
+  cloneFileToMemory,
   createPhotoWithMusic,
   deletePhotoRecord,
   type GalleryPhotoItem,
@@ -102,6 +103,24 @@ export function AdminPhotoManager({
   // Delete confirmation state
   const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
   const [deletingUid, setDeletingUid] = useState<string | null>(null);
+
+  // Refs for immediate file-to-memory cloning & safe preview URL cleanup
+  const newImageCloneRef = useRef<Promise<File> | null>(null);
+  const newMusicCloneRef = useRef<Promise<File> | null>(null);
+  const editMusicCloneRef = useRef<Promise<File> | null>(null);
+  const imagePreviewUrlRef = useRef<string | null>(null);
+  const musicPreviewUrlRef = useRef<string | null>(null);
+  const editMusicPreviewUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    imagePreviewUrlRef.current = imagePreviewUrl;
+  }, [imagePreviewUrl]);
+  useEffect(() => {
+    musicPreviewUrlRef.current = musicPreviewUrl;
+  }, [musicPreviewUrl]);
+  useEffect(() => {
+    editMusicPreviewUrlRef.current = editMusicPreviewUrl;
+  }, [editMusicPreviewUrl]);
 
   // Lightweight preview audio player (kept out of DOM to avoid duplicate <audio> tags)
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -203,9 +222,11 @@ export function AdminPhotoManager({
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('pagehide', stopPreviewAudio);
       stopPreviewAudio();
-      if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
-      if (musicPreviewUrl) URL.revokeObjectURL(musicPreviewUrl);
-      if (editMusicPreviewUrl) URL.revokeObjectURL(editMusicPreviewUrl);
+      if (imagePreviewUrlRef.current) URL.revokeObjectURL(imagePreviewUrlRef.current);
+      if (musicPreviewUrlRef.current) URL.revokeObjectURL(musicPreviewUrlRef.current);
+      if (editMusicPreviewUrlRef.current) {
+        URL.revokeObjectURL(editMusicPreviewUrlRef.current);
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -229,6 +250,13 @@ export function AdminPhotoManager({
     if (!titleDraft.trim()) {
       setTitleDraft(stripFileExtension(file.name));
     }
+    const clonePromise = cloneFileToMemory(file);
+    newImageCloneRef.current = clonePromise;
+    void clonePromise.then((memFile) => {
+      if (newImageCloneRef.current === clonePromise) {
+        setImageFile(memFile);
+      }
+    });
   };
 
   const applyNewAudioFile = (file: File, preferredTitle?: string) => {
@@ -241,6 +269,13 @@ export function AdminPhotoManager({
     setMusicTitleDraft(
       preferredTitle || stripFileExtension(file.name) || 'Our Special Song',
     );
+    const clonePromise = cloneFileToMemory(file);
+    newMusicCloneRef.current = clonePromise;
+    void clonePromise.then((memFile) => {
+      if (newMusicCloneRef.current === clonePromise) {
+        setMusicFile(memFile);
+      }
+    });
   };
 
   const handleNewMusicPick = (e: ChangeEvent<HTMLInputElement>) => {
@@ -273,6 +308,7 @@ export function AdminPhotoManager({
   const clearNewMusic = () => {
     if (previewPlayingKey === 'new') stopPreviewAudio();
     if (musicPreviewUrl) URL.revokeObjectURL(musicPreviewUrl);
+    newMusicCloneRef.current = null;
     setMusicFile(null);
     setMusicPreviewUrl(null);
     setMusicTitleDraft('');
@@ -282,6 +318,8 @@ export function AdminPhotoManager({
     stopPreviewAudio();
     if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
     if (musicPreviewUrl) URL.revokeObjectURL(musicPreviewUrl);
+    newImageCloneRef.current = null;
+    newMusicCloneRef.current = null;
     setImageFile(null);
     setImagePreviewUrl(null);
     setTitleDraft('');
@@ -315,28 +353,40 @@ export function AdminPhotoManager({
     setFormError(null);
     stopPreviewAudio();
     try {
+      const safeImageFile = newImageCloneRef.current
+        ? await newImageCloneRef.current
+        : imageFile;
+      const safeMusicFile = musicFile
+        ? newMusicCloneRef.current
+          ? await newMusicCloneRef.current
+          : musicFile
+        : null;
+
       const res = await createPhotoWithMusic({
-        imageFile,
+        imageFile: safeImageFile,
         title: titleDraft,
         caption: captionDraft,
-        musicFile,
+        musicFile: safeMusicFile,
         musicTitle: musicTitleDraft,
       });
       if (!res.savedLocally && !res.savedOnServer) {
-        setFormError('Failed to save photo. Storage may be unavailable.');
+        setFormError(
+          res.error || 'Could not save photo. Storage may be unavailable.',
+        );
         return;
       }
+      const hadMusic = Boolean(safeMusicFile);
       resetNewForm();
       hasUserSwitchedTabRef.current = true;
       setSubTab('existing');
       await loadPhotos();
       onToast(
-        musicFile
+        hadMusic
           ? 'Photo with song saved permanently 💕🎵'
           : 'Photo saved permanently 📸',
       );
     } catch {
-      setFormError('Could not save photo. Please try again.');
+      setFormError('Could not save photo. Please select the file again.');
     } finally {
       setSavingNew(false);
     }
@@ -345,6 +395,7 @@ export function AdminPhotoManager({
   const startEditingPhoto = (photo: GalleryPhotoItem) => {
     stopPreviewAudio();
     if (editMusicPreviewUrl) URL.revokeObjectURL(editMusicPreviewUrl);
+    editMusicCloneRef.current = null;
     setEditingPhoto(photo);
     setEditTitle(photo.title);
     setEditCaption(photo.caption);
@@ -373,6 +424,13 @@ export function AdminPhotoManager({
     setEditMusicTitle(
       preferredTitle || stripFileExtension(file.name) || 'Our Special Song',
     );
+    const clonePromise = cloneFileToMemory(file);
+    editMusicCloneRef.current = clonePromise;
+    void clonePromise.then((memFile) => {
+      if (editMusicCloneRef.current === clonePromise) {
+        setEditNewMusicFile(memFile);
+      }
+    });
   };
 
   const handleEditMusicPick = (e: ChangeEvent<HTMLInputElement>) => {
@@ -415,7 +473,12 @@ export function AdminPhotoManager({
     setEditError(null);
     stopPreviewAudio();
     try {
-      const changedAudio = Boolean(editNewMusicFile || editRemoveMusic);
+      const safeNewMusicFile = editNewMusicFile
+        ? editMusicCloneRef.current
+          ? await editMusicCloneRef.current
+          : editNewMusicFile
+        : null;
+      const changedAudio = Boolean(safeNewMusicFile || editRemoveMusic);
       if (changedAudio && photoCurrentId === editingPhoto.uid) {
         stopPhotoMusic();
       }
@@ -425,14 +488,17 @@ export function AdminPhotoManager({
         title: editTitle,
         caption: editCaption,
         musicTitle: editMusicTitle,
-        newMusicFile: editNewMusicFile,
+        newMusicFile: safeNewMusicFile,
         removeMusic: editRemoveMusic,
+        fallbackImageUrl: editingPhoto.imageUrl,
+        fallbackCreated: editingPhoto.created,
       });
       if (!res.ok) {
         setEditError(res.error || 'Could not update photo.');
         return;
       }
       if (editMusicPreviewUrl) URL.revokeObjectURL(editMusicPreviewUrl);
+      editMusicCloneRef.current = null;
       setEditingPhoto(null);
       setEditNewMusicFile(null);
       setEditMusicPreviewUrl(null);

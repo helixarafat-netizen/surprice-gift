@@ -31,6 +31,7 @@ import {useMusic, usePhotoMusicProgress} from '../context/MusicContext';
 import type {MusicTrackItem} from '../utils/audioDb';
 import {
   AUDIO_FILE_ACCEPT,
+  cloneFileToMemory,
   createPhotoWithMusic,
   deletePhotoRecord,
   type GalleryPhotoItem,
@@ -182,6 +183,22 @@ export function MemoriesGallery({
   >(null);
   const lastVolumeRef = useRef<number>(photoVolume > 0 ? photoVolume : 0.9);
   const activePhotoSrcRef = useRef<string | null>(photoCurrentSrc);
+  const addImageCloneRef = useRef<Promise<File> | null>(null);
+  const addMusicCloneRef = useRef<Promise<File> | null>(null);
+  const editMusicCloneRef = useRef<Promise<File> | null>(null);
+  const addImagePreviewUrlRef = useRef<string | null>(null);
+  const addMusicPreviewUrlRef = useRef<string | null>(null);
+  const editMusicPreviewUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    addImagePreviewUrlRef.current = addImagePreviewUrl;
+  }, [addImagePreviewUrl]);
+  useEffect(() => {
+    addMusicPreviewUrlRef.current = addMusicPreviewUrl;
+  }, [addMusicPreviewUrl]);
+  useEffect(() => {
+    editMusicPreviewUrlRef.current = editMusicPreviewUrl;
+  }, [editMusicPreviewUrl]);
 
   useEffect(() => {
     activePhotoSrcRef.current = photoCurrentSrc;
@@ -292,9 +309,15 @@ export function MemoriesGallery({
       stopPhotoMusic();
       stopPreviewAudio();
       revokeItemUrls(photosRef.current);
-      if (addImagePreviewUrl) URL.revokeObjectURL(addImagePreviewUrl);
-      if (addMusicPreviewUrl) URL.revokeObjectURL(addMusicPreviewUrl);
-      if (editMusicPreviewUrl) URL.revokeObjectURL(editMusicPreviewUrl);
+      if (addImagePreviewUrlRef.current) {
+        URL.revokeObjectURL(addImagePreviewUrlRef.current);
+      }
+      if (addMusicPreviewUrlRef.current) {
+        URL.revokeObjectURL(addMusicPreviewUrlRef.current);
+      }
+      if (editMusicPreviewUrlRef.current) {
+        URL.revokeObjectURL(editMusicPreviewUrlRef.current);
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -351,6 +374,8 @@ export function MemoriesGallery({
     stopPreviewAudio();
     if (addImagePreviewUrl) URL.revokeObjectURL(addImagePreviewUrl);
     if (addMusicPreviewUrl) URL.revokeObjectURL(addMusicPreviewUrl);
+    addImageCloneRef.current = null;
+    addMusicCloneRef.current = null;
     setAddImageFile(null);
     setAddImagePreviewUrl(null);
     setAddTitle('');
@@ -387,6 +412,13 @@ export function MemoriesGallery({
     if (!addTitle.trim()) {
       setAddTitle(stripFileExtension(file.name));
     }
+    const clonePromise = cloneFileToMemory(file);
+    addImageCloneRef.current = clonePromise;
+    void clonePromise.then((memFile) => {
+      if (addImageCloneRef.current === clonePromise) {
+        setAddImageFile(memFile);
+      }
+    });
   };
 
   const applyAddAudioFile = (file: File, preferredTitle?: string) => {
@@ -399,6 +431,13 @@ export function MemoriesGallery({
     setAddMusicTitle(
       preferredTitle || stripFileExtension(file.name) || 'Our Special Song',
     );
+    const clonePromise = cloneFileToMemory(file);
+    addMusicCloneRef.current = clonePromise;
+    void clonePromise.then((memFile) => {
+      if (addMusicCloneRef.current === clonePromise) {
+        setAddMusicFile(memFile);
+      }
+    });
   };
 
   const handleAddMusicPick = (e: ChangeEvent<HTMLInputElement>) => {
@@ -431,6 +470,7 @@ export function MemoriesGallery({
   const clearAddMusic = () => {
     if (previewPlayingKey === 'add') stopPreviewAudio();
     if (addMusicPreviewUrl) URL.revokeObjectURL(addMusicPreviewUrl);
+    addMusicCloneRef.current = null;
     setAddMusicFile(null);
     setAddMusicPreviewUrl(null);
     setAddMusicTitle('');
@@ -458,25 +498,35 @@ export function MemoriesGallery({
     setAddError(null);
     stopPreviewAudio();
     try {
+      const safeImageFile = addImageCloneRef.current
+        ? await addImageCloneRef.current
+        : addImageFile;
+      const safeMusicFile = addMusicFile
+        ? addMusicCloneRef.current
+          ? await addMusicCloneRef.current
+          : addMusicFile
+        : null;
+
       const res = await createPhotoWithMusic({
-        imageFile: addImageFile,
+        imageFile: safeImageFile,
         title: addTitle,
         caption: addCaption,
-        musicFile: addMusicFile,
+        musicFile: safeMusicFile,
         musicTitle: addMusicTitle,
       });
       if (!res.savedLocally && !res.savedOnServer) {
-        setAddError('Could not save photo. Storage may be full or unavailable.');
+        setAddError(
+          res.error || 'Could not save photo. Storage may be full or unavailable.',
+        );
         return;
       }
+      const hadMusic = Boolean(safeMusicFile);
       resetAddForm();
       setAddModalOpen(false);
       await loadPhotos();
-      onToast(
-        addMusicFile ? 'Photo with song added 💕🎵' : 'Photo added 📸',
-      );
+      onToast(hadMusic ? 'Photo with song added 💕🎵' : 'Photo added 📸');
     } catch {
-      setAddError('Could not save photo. Please try again.');
+      setAddError('Could not save photo. Please select the file again.');
     } finally {
       setSavingAdd(false);
     }
@@ -486,6 +536,7 @@ export function MemoriesGallery({
   const openEditModal = (photo: GalleryPhotoItem) => {
     stopPreviewAudio();
     if (editMusicPreviewUrl) URL.revokeObjectURL(editMusicPreviewUrl);
+    editMusicCloneRef.current = null;
     setEditingPhoto(photo);
     setEditTitle(photo.title);
     setEditCaption(photo.caption);
@@ -508,6 +559,13 @@ export function MemoriesGallery({
     setEditMusicTitle(
       preferredTitle || stripFileExtension(file.name) || 'Our Special Song',
     );
+    const clonePromise = cloneFileToMemory(file);
+    editMusicCloneRef.current = clonePromise;
+    void clonePromise.then((memFile) => {
+      if (editMusicCloneRef.current === clonePromise) {
+        setEditNewMusicFile(memFile);
+      }
+    });
   };
 
   const handleEditMusicPick = (e: ChangeEvent<HTMLInputElement>) => {
@@ -544,7 +602,12 @@ export function MemoriesGallery({
     stopPreviewAudio();
     try {
       const targetUid = editingPhoto.uid;
-      const changedAudio = Boolean(editNewMusicFile || editRemoveMusic);
+      const safeNewMusicFile = editNewMusicFile
+        ? editMusicCloneRef.current
+          ? await editMusicCloneRef.current
+          : editNewMusicFile
+        : null;
+      const changedAudio = Boolean(safeNewMusicFile || editRemoveMusic);
       if (changedAudio && photoCurrentId === targetUid) {
         stopPhotoMusic();
       }
@@ -554,21 +617,24 @@ export function MemoriesGallery({
         title: editTitle,
         caption: editCaption,
         musicTitle: editMusicTitle,
-        newMusicFile: editNewMusicFile,
+        newMusicFile: safeNewMusicFile,
         removeMusic: editRemoveMusic,
+        fallbackImageUrl: editingPhoto.imageUrl,
+        fallbackCreated: editingPhoto.created,
       });
       if (!res.ok) {
         setEditError(res.error || 'Could not update this photo.');
         return;
       }
       if (editMusicPreviewUrl) URL.revokeObjectURL(editMusicPreviewUrl);
+      editMusicCloneRef.current = null;
       setEditingPhoto(null);
       setEditNewMusicFile(null);
       setEditMusicPreviewUrl(null);
       await loadPhotos();
       onToast('Photo & music updated 💗');
     } catch {
-      setEditError('Could not update this photo. Please try again.');
+      setEditError('Could not update this photo. Please select the file again.');
     } finally {
       setSavingEdit(false);
     }
