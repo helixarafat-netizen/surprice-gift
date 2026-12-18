@@ -67,10 +67,12 @@ export type MelodyTheme = 'romantic' | 'birthday';
 
 class RomanticMelodyEngine {
   private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
   private timerId: number | null = null;
   private playing = false;
   private noteIndex = 0;
   private theme: MelodyTheme = 'romantic';
+  private volume = 0.7;
 
   isPlaying(): boolean {
     return this.playing;
@@ -78,6 +80,18 @@ class RomanticMelodyEngine {
 
   getTheme(): MelodyTheme {
     return this.theme;
+  }
+
+  getVolume(): number {
+    return this.volume;
+  }
+
+  setVolume(nextVolume: number): void {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(nextVolume) ? nextVolume : 0.7));
+    this.volume = clamped;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(clamped, this.ctx.currentTime, 0.02);
+    }
   }
 
   start(theme: MelodyTheme = 'romantic'): boolean {
@@ -91,6 +105,12 @@ class RomanticMelodyEngine {
       if (!AudioCtx) return false;
       if (!this.ctx || this.ctx.state === 'closed') {
         this.ctx = new AudioCtx();
+        this.masterGain = null;
+      }
+      if (!this.masterGain) {
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.setValueAtTime(this.volume, this.ctx.currentTime);
+        this.masterGain.connect(this.ctx.destination);
       }
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();
@@ -128,7 +148,7 @@ class RomanticMelodyEngine {
   }
 
   private playTone(freq: number, durationSec: number): void {
-    if (!this.ctx) return;
+    if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
 
     const osc = this.ctx.createOscillator();
@@ -143,17 +163,17 @@ class RomanticMelodyEngine {
     harmony.frequency.setValueAtTime(freq * 0.5, now);
 
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.11, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.14, now + 0.04);
     gain.gain.exponentialRampToValueAtTime(0.0008, now + durationSec * 0.95);
 
     harmonyGain.gain.setValueAtTime(0.0001, now);
-    harmonyGain.gain.exponentialRampToValueAtTime(0.035, now + 0.05);
+    harmonyGain.gain.exponentialRampToValueAtTime(0.045, now + 0.05);
     harmonyGain.gain.exponentialRampToValueAtTime(0.0005, now + durationSec * 0.95);
 
     osc.connect(gain);
     harmony.connect(harmonyGain);
-    gain.connect(this.ctx.destination);
-    harmonyGain.connect(this.ctx.destination);
+    gain.connect(this.masterGain);
+    harmonyGain.connect(this.masterGain);
 
     osc.start(now);
     harmony.start(now);

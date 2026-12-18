@@ -270,22 +270,28 @@ export function FingerprintSection({
   onComplete,
 }: FingerprintSectionProps) {
   const [holding, setHolding] = useState(false);
-  const [progress, setProgress] = useState(unlocked ? 100 : 0);
   const [hint, setHint] = useState(
     unlocked ? 'Secret unlocked! ✨' : 'Keep holding for 2 seconds ✨',
   );
   const rafRef = useRef<number | null>(null);
   const startTimeRef = useRef<number>(0);
+  const ringRef = useRef<SVGCircleElement | null>(null);
+
+  const radius = 58;
+  const circumference = 2 * Math.PI * radius;
 
   useEffect(() => {
+    if (ringRef.current) {
+      ringRef.current.style.strokeDashoffset = unlocked
+        ? '0'
+        : String(circumference);
+    }
     if (unlocked) {
-      setProgress(100);
       setHint('Secret unlocked! ✨');
     } else {
-      setProgress(0);
       setHint('Keep holding for 2 seconds ✨');
     }
-  }, [unlocked]);
+  }, [unlocked, circumference]);
 
   useEffect(() => {
     return () => {
@@ -302,7 +308,11 @@ export function FingerprintSection({
     const tick = (now: number) => {
       const elapsed = now - startTimeRef.current;
       const pct = Math.min(100, (elapsed / 2000) * 100);
-      setProgress(pct);
+      if (ringRef.current) {
+        ringRef.current.style.strokeDashoffset = String(
+          circumference - (pct / 100) * circumference,
+        );
+      }
       if (pct >= 100) {
         setHolding(false);
         setHint('Secret unlocked! ✨');
@@ -322,16 +332,14 @@ export function FingerprintSection({
     }
     if (!unlocked) {
       setHolding(false);
-      setProgress(0);
+      if (ringRef.current) {
+        ringRef.current.style.strokeDashoffset = String(circumference);
+      }
       if (allQuestionsAnswered) {
         setHint('Try again — hold for 2 seconds ✨');
       }
     }
   };
-
-  const radius = 58;
-  const circumference = 2 * Math.PI * radius;
-  const strokeDashoffset = circumference - (progress / 100) * circumference;
 
   return (
     <section id="fingerprintSection" className="animate-page-enter mt-6">
@@ -344,7 +352,7 @@ export function FingerprintSection({
         </h2>
       </div>
 
-      <div className="mx-auto max-w-2xl rounded-[30px] border border-[#f5d5e1] bg-white/92 px-6 py-10 text-center shadow-[0_18px_48px_rgba(184,72,117,0.1)] transition-all duration-300 hover:border-[#ebafc6] hover:shadow-[0_20px_50px_rgba(184,72,117,0.14)]">
+      <div className="mx-auto max-w-2xl rounded-[30px] border border-[#f5d5e1] bg-white/95 px-6 py-10 text-center shadow-[0_18px_48px_rgba(184,72,117,0.1)]">
         <p className="text-base text-[#7c485f]">
           <HoverText text="Press and hold the fingerprint for a little secret..." />
         </p>
@@ -364,6 +372,7 @@ export function FingerprintSection({
               strokeWidth="5"
             />
             <circle
+              ref={ringRef}
               cx="68"
               cy="68"
               r={radius}
@@ -372,8 +381,7 @@ export function FingerprintSection({
               strokeWidth="5"
               strokeLinecap="round"
               strokeDasharray={circumference}
-              strokeDashoffset={strokeDashoffset}
-              className="transition-[stroke-dashoffset] duration-75"
+              strokeDashoffset={unlocked ? 0 : circumference}
             />
           </svg>
 

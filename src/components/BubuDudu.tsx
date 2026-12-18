@@ -1,15 +1,19 @@
+import {memo} from 'react';
+
 export type BearMood = 'neutral' | 'happy' | 'angry';
 
 interface BearProps {
   className?: string;
   holdingHeart?: boolean;
   mood?: BearMood;
+  lightweight?: boolean;
 }
 
 export function BubuSvg({
   className = 'h-16 w-16',
   holdingHeart = false,
   mood = 'neutral',
+  lightweight = false,
 }: BearProps) {
   return (
     <svg
@@ -79,9 +83,9 @@ export function BubuSvg({
       </g>
 
       {/* Animated Head Group (Tilting + Wiggling Ears + Blinking Eyes + Blushing Cheeks) */}
-      <g className={mood === 'angry' ? '' : 'animate-bear-head'}>
+      <g className={mood === 'angry' || lightweight ? '' : 'animate-bear-head'}>
         {/* Left & Right Ears with Wiggle */}
-        <g className="animate-ear-wiggle">
+        <g className={lightweight ? '' : 'animate-ear-wiggle'}>
           <circle
             cx="34"
             cy="30"
@@ -93,8 +97,8 @@ export function BubuSvg({
           <circle cx="34" cy="30" r="7" fill="#F9B4CB" />
         </g>
         <g
-          className="animate-ear-wiggle"
-          style={{animationDelay: '0.28s'}}
+          className={lightweight ? '' : 'animate-ear-wiggle'}
+          style={lightweight ? undefined : {animationDelay: '0.28s'}}
         >
           <circle
             cx="86"
@@ -135,7 +139,7 @@ export function BubuSvg({
         />
 
         {/* Rosy Cheeks */}
-        <g className="animate-cheek-pulse">
+        <g className={lightweight ? '' : 'animate-cheek-pulse'}>
           <ellipse
             cx="38"
             cy="56"
@@ -245,6 +249,7 @@ export function DuduSvg({
   className = 'h-16 w-16',
   holdingHeart = false,
   mood = 'neutral',
+  lightweight = false,
 }: BearProps) {
   return (
     <svg
@@ -316,11 +321,14 @@ export function DuduSvg({
 
       {/* Animated Head Group */}
       <g
-        className={mood === 'angry' ? '' : 'animate-bear-head'}
-        style={{animationDelay: '0.35s'}}
+        className={mood === 'angry' || lightweight ? '' : 'animate-bear-head'}
+        style={lightweight ? undefined : {animationDelay: '0.35s'}}
       >
         {/* Ears */}
-        <g className="animate-ear-wiggle" style={{animationDelay: '0.18s'}}>
+        <g
+          className={lightweight ? '' : 'animate-ear-wiggle'}
+          style={lightweight ? undefined : {animationDelay: '0.18s'}}
+        >
           <circle
             cx="34"
             cy="30"
@@ -331,7 +339,10 @@ export function DuduSvg({
           />
           <circle cx="34" cy="30" r="7" fill="#E6BE9E" />
         </g>
-        <g className="animate-ear-wiggle" style={{animationDelay: '0.45s'}}>
+        <g
+          className={lightweight ? '' : 'animate-ear-wiggle'}
+          style={lightweight ? undefined : {animationDelay: '0.45s'}}
+        >
           <circle
             cx="86"
             cy="30"
@@ -358,7 +369,10 @@ export function DuduSvg({
         <ellipse cx="60" cy="57" rx="13" ry="9.5" fill="#ECD4BE" />
 
         {/* Rosy Cheeks */}
-        <g className="animate-cheek-pulse" style={{animationDelay: '0.25s'}}>
+        <g
+          className={lightweight ? '' : 'animate-cheek-pulse'}
+          style={lightweight ? undefined : {animationDelay: '0.25s'}}
+        >
           <ellipse
             cx="37"
             cy="56"
@@ -619,26 +633,26 @@ export function BubuDuduDuo({
   );
 }
 
-export function MovingBubuDuduLayer() {
+export const MovingBubuDuduLayer = memo(function MovingBubuDuduLayer() {
   return (
     <div
-      className="pointer-events-none fixed inset-0 z-20 overflow-hidden select-none"
+      className="pointer-events-none fixed inset-0 z-20 overflow-hidden select-none contain-layout contain-paint"
       aria-hidden="true"
     >
-      {/* Floating Animated Bubu on the Left Side */}
-      <div className="animate-glide-a absolute top-[20%] left-2 hidden opacity-95 drop-shadow-[0_12px_20px_rgba(184,72,117,0.22)] lg:block">
+      {/* Floating Animated Bubu on the Left Side (desktop only) */}
+      <div className="animate-glide-a absolute top-[20%] left-2 hidden opacity-95 lg:block">
         <div className="relative">
           <span className="animate-heart-bubble absolute -top-3 right-0 z-10 text-sm">
             💕
           </span>
           <div className="animate-bubu-hop">
-            <BubuSvg className="h-16 w-16" holdingHeart mood="happy" />
+            <BubuSvg className="h-16 w-16" holdingHeart mood="happy" lightweight />
           </div>
         </div>
       </div>
 
-      {/* Floating Animated Dudu on the Right Side */}
-      <div className="animate-glide-b absolute top-[26%] right-2 hidden opacity-95 drop-shadow-[0_12px_20px_rgba(184,72,117,0.22)] lg:block">
+      {/* Floating Animated Dudu on the Right Side (desktop only) */}
+      <div className="animate-glide-b absolute top-[26%] right-2 hidden opacity-95 lg:block">
         <div className="relative">
           <span
             className="animate-heart-bubble absolute -top-3 left-0 z-10 text-sm"
@@ -647,26 +661,26 @@ export function MovingBubuDuduLayer() {
             💗
           </span>
           <div className="animate-bubu-hop" style={{animationDelay: '0.35s'}}>
-            <DuduSvg className="h-16 w-16" holdingHeart mood="happy" />
+            <DuduSvg className="h-16 w-16" holdingHeart mood="happy" lightweight />
           </div>
         </div>
       </div>
 
       {/* Roaming Animated Bubu & Dudu Couple Walking Back & Forth Across the Bottom */}
       <div className="animate-roam-across fixed bottom-1.5 left-0 z-40 will-change-transform">
-        <div className="animate-roam-flip flex items-end gap-0.5 drop-shadow-[0_8px_16px_rgba(130,52,82,0.22)]">
+        <div className="animate-roam-flip flex items-end gap-0.5">
           <div className="animate-bear-waddle">
-            <BubuSvg className="h-13 w-13 sm:h-15 sm:w-15" holdingHeart />
+            <BubuSvg className="h-13 w-13 sm:h-15 sm:w-15" holdingHeart lightweight />
           </div>
-          <span className="animate-heart-bubble mb-6 text-sm">💗</span>
+          <span className="animate-beat mb-6 text-sm">💗</span>
           <div
             className="animate-bear-waddle"
             style={{animationDelay: '0.18s'}}
           >
-            <DuduSvg className="h-13 w-13 sm:h-15 sm:w-15" holdingHeart />
+            <DuduSvg className="h-13 w-13 sm:h-15 sm:w-15" holdingHeart lightweight />
           </div>
         </div>
       </div>
     </div>
   );
-}
+});

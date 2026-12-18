@@ -48,9 +48,10 @@ import {
   DEFAULT_SPECIAL_DAYS_SETTINGS,
   getSpecialDaysSettings,
   saveSpecialDaysSettings,
-  SpecialDaysSettings,
-  SpecialDayType,
+  type SpecialDaysSettings,
+  type SpecialDayType,
 } from '../utils/loveCalendar';
+import {useMusic} from '../context/MusicContext';
 import {
   clearAllNotificationHistory,
   deleteNotificationHistoryEntry,
@@ -62,21 +63,16 @@ import {
   syncSettingsWithBackend,
 } from '../utils/notificationService';
 import {GiftPageId} from './HubPage';
+import {AdminPhotoManager} from './AdminPhotoManager';
 
 interface AdminPanelModalProps {
   open: boolean;
   isAdmin: boolean;
-  initialTab?: 'controls' | 'questions' | 'specialDays' | 'security';
-  trackName: string;
-  hasAudio: boolean;
-  isMusicPlaying: boolean;
+  initialTab?: 'controls' | 'photos' | 'questions' | 'specialDays' | 'security';
   onClose: () => void;
   onLoginSuccess: () => void;
   onLogout: () => void;
   onNavigate: (page: GiftPageId) => void;
-  onSelectAudioFile: (file: File) => void;
-  onRemoveAudio: () => void;
-  onToggleMusic: () => void;
   onHomeConfigUpdated: (nextConfig: HomeScreenConfig) => void;
   onSecretGiftUpdated: (nextConfig: SecretGiftConfig) => void;
   onQuestionsUpdated: (nextQuestions: QuestionItem[]) => void;
@@ -89,16 +85,10 @@ export function AdminPanelModal({
   open,
   isAdmin,
   initialTab = 'controls',
-  trackName,
-  hasAudio,
-  isMusicPlaying,
   onClose,
   onLoginSuccess,
   onLogout,
   onNavigate,
-  onSelectAudioFile,
-  onRemoveAudio,
-  onToggleMusic,
   onHomeConfigUpdated,
   onSecretGiftUpdated,
   onQuestionsUpdated,
@@ -106,6 +96,24 @@ export function AdminPanelModal({
   onPreviewSpecialDay,
   onToast,
 }: AdminPanelModalProps) {
+  const {
+    bgTracks: welcomeTracks,
+    bgActiveTrackId: activeWelcomeTrackId,
+    bgIsPlaying: isWelcomePlaying,
+    bgTrackTitle,
+    playBackground,
+    pauseBackground,
+    selectBackgroundTrack: onSelectWelcomeTrack,
+    uploadBackgroundFiles,
+    deleteBackgroundTrack,
+    playlistTracks: musicTracks,
+    playlistActiveTrackId: activeMusicTrackId,
+    playlistIsPlaying: isMusicListPlaying,
+    togglePlaylistPlay,
+    selectPlaylistTrack: onSelectMusicTrack,
+    uploadPlaylistFiles,
+    deletePlaylistTrack,
+  } = useMusic();
   // Login state
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
@@ -114,7 +122,7 @@ export function AdminPanelModal({
 
   // Admin panel tabs
   const [activeTab, setActiveTab] = useState<
-    'controls' | 'questions' | 'specialDays' | 'security'
+    'controls' | 'photos' | 'questions' | 'specialDays' | 'security'
   >(initialTab);
 
   // Home Screen Text editor
@@ -219,11 +227,19 @@ export function AdminPanelModal({
     onToast('Admin panel unlocked 🔐');
   };
 
-  const handleAudioPick = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleWelcomeAudioPick = (e: ChangeEvent<HTMLInputElement>) => {
+    const picked = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
-    if (file) {
-      onSelectAudioFile(file);
+    if (picked.length > 0) {
+      void uploadBackgroundFiles(picked, isAdmin);
+    }
+  };
+
+  const handleMusicListPick = (e: ChangeEvent<HTMLInputElement>) => {
+    const picked = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    if (picked.length > 0) {
+      void uploadPlaylistFiles(picked, isAdmin);
     }
   };
 
@@ -571,6 +587,17 @@ export function AdminPanelModal({
               </button>
               <button
                 type="button"
+                onClick={() => setActiveTab('photos')}
+                className={`flex-1 cursor-pointer rounded-xl px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  activeTab === 'photos'
+                    ? 'bg-gradient-to-r from-[#df5382] to-[#c93b6b] text-white shadow-sm'
+                    : 'text-[#7d3655] hover:text-[#b8295c]'
+                }`}
+              >
+                Photos &amp; Music
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveTab('questions')}
                 className={`flex-1 cursor-pointer rounded-xl px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
                   activeTab === 'questions'
@@ -685,62 +712,261 @@ export function AdminPanelModal({
                   </div>
                 </div>
 
-                {/* Direct Music Upload & Remove */}
-                <div className="border-t border-[#f4d6e2] pt-5">
+                {/* Section 1: Background Music List */}
+                <div className="space-y-3 border-t border-[#f4d6e2] pt-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0">
                       <h3 className="text-sm font-semibold text-[#5e2942]">
-                        Welcome &amp; Background Song
+                        Background Music List ({welcomeTracks.length})
                       </h3>
                       <p className="truncate text-xs text-[#8f5770]">
-                        {hasAudio
-                          ? `Saved permanently: ${trackName} (starts automatically & stays saved)`
-                          : 'Using default romantic melody · Upload a song to save it permanently'}
+                        Current: {bgTrackTitle} (plays independently of Playlist)
                       </p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={onToggleMusic}
+                        onClick={() => {
+                          if (isWelcomePlaying) {
+                            pauseBackground();
+                          } else {
+                            void playBackground();
+                          }
+                        }}
                         className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-[#f2c8d8] bg-white px-3.5 text-xs font-semibold text-[#7d3655] whitespace-nowrap hover:border-[#df6798] hover:text-[#b8295c]"
                       >
-                        {isMusicPlaying ? (
+                        {isWelcomePlaying ? (
                           <>
                             <Pause className="h-3.5 w-3.5 text-[#c93b6b]" />
-                            <span>Turn Off</span>
+                            <span>Pause BG</span>
                           </>
                         ) : (
                           <>
                             <Play className="h-3.5 w-3.5 text-[#c93b6b]" />
-                            <span>Play</span>
+                            <span>Play BG</span>
                           </>
                         )}
                       </button>
 
                       <label className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-4 text-xs font-semibold text-white whitespace-nowrap shadow-sm transition-transform hover:-translate-y-0.5">
                         <Upload className="h-3.5 w-3.5" />
-                        <span>{hasAudio ? 'Change Music' : 'Upload Music'}</span>
+                        <span>Add Background</span>
                         <input
                           type="file"
-                          accept="audio/*"
-                          onChange={handleAudioPick}
+                          accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac"
+                          multiple
+                          onChange={handleWelcomeAudioPick}
                           className="sr-only"
                         />
                       </label>
-
-                      {hasAudio ? (
-                        <button
-                          type="button"
-                          onClick={onRemoveAudio}
-                          className="inline-flex h-10 cursor-pointer items-center gap-1 rounded-full border border-[#f2c8d8] bg-white px-3.5 text-xs font-semibold text-[#b8295c] whitespace-nowrap hover:bg-[#fff3f8]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span>Remove</span>
-                        </button>
-                      ) : null}
                     </div>
                   </div>
+
+                  {welcomeTracks.length > 0 ? (
+                    <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                      <div
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                          activeWelcomeTrackId === null
+                            ? 'border-[#df6798] bg-[#fff3f8]'
+                            : 'border-[#f2d8e3] bg-[#fffafc]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onSelectWelcomeTrack(null, true)}
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left font-medium text-[#5e2942] hover:text-[#b8295c]"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#c93b6b]" />
+                          <span className="truncate">
+                            Romantic Melody (Built-in Default)
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onSelectWelcomeTrack(null, true)}
+                          className="cursor-pointer rounded-full border border-[#f2c8d8] bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#8d3a5c] hover:border-[#df6798]"
+                        >
+                          {activeWelcomeTrackId === null ? 'Active' : 'Use'}
+                        </button>
+                      </div>
+
+                      {welcomeTracks.map((track, idx) => {
+                        const isSelected = track.id === activeWelcomeTrackId;
+                        return (
+                          <div
+                            key={track.id}
+                            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                              isSelected
+                                ? 'border-[#df6798] bg-[#fff3f8]'
+                                : 'border-[#f2d8e3] bg-[#fffafc]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSelectWelcomeTrack(track.id, true)
+                              }
+                              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left font-medium text-[#5e2942] hover:text-[#b8295c]"
+                            >
+                              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-[#ffe8f1] text-[11px] font-bold text-[#b8295c] tabular-nums">
+                                {isSelected && isWelcomePlaying ? (
+                                  <Pause className="h-3 w-3" />
+                                ) : isSelected ? (
+                                  <Play className="h-3 w-3" />
+                                ) : (
+                                  idx + 1
+                                )}
+                              </span>
+                              <span className="truncate">{track.name}</span>
+                            </button>
+
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onSelectWelcomeTrack(track.id, true)
+                                }
+                                className="cursor-pointer rounded-full border border-[#f2c8d8] bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#8d3a5c] hover:border-[#df6798]"
+                              >
+                                {isSelected && isWelcomePlaying
+                                  ? 'Playing'
+                                  : isSelected
+                                    ? 'Active'
+                                    : 'Play'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void deleteBackgroundTrack(track.id, isAdmin)
+                                }
+                                aria-label={`Delete background song ${track.name}`}
+                                className="grid h-7 w-7 cursor-pointer place-items-center rounded-full text-[#9c657d] hover:bg-[#ffe5ef] hover:text-[#b8295c]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+
+                {/* Section 2: Playlist Music List (Independent Player) */}
+                <div className="space-y-3 border-t border-[#f4d6e2] pt-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-semibold text-[#5e2942]">
+                        Playlist Music List ({musicTracks.length} saved)
+                      </h3>
+                      <p className="truncate text-xs text-[#8f5770]">
+                        Independent playlist player (can play together with Background Music)
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {musicTracks.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => void togglePlaylistPlay()}
+                          className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-[#f2c8d8] bg-white px-3.5 text-xs font-semibold text-[#7d3655] whitespace-nowrap hover:border-[#df6798] hover:text-[#b8295c]"
+                        >
+                          {isMusicListPlaying ? (
+                            <>
+                              <Pause className="h-3.5 w-3.5 text-[#c93b6b]" />
+                              <span>Pause</span>
+                            </>
+                          ) : (
+                            <>
+                              <Play className="h-3.5 w-3.5 text-[#c93b6b]" />
+                              <span>Play</span>
+                            </>
+                          )}
+                        </button>
+                      ) : null}
+
+                      <button
+                        type="button"
+                        onClick={() => jumpToPage('melody')}
+                        className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-[#f2c8d8] bg-white px-3.5 text-xs font-semibold text-[#7d3655] whitespace-nowrap hover:border-[#df6798] hover:text-[#b8295c]"
+                      >
+                        <Music2 className="h-3.5 w-3.5 text-[#c93b6b]" />
+                        <span>Open Studio</span>
+                      </button>
+
+                      <label className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-4 text-xs font-semibold text-white whitespace-nowrap shadow-sm transition-transform hover:-translate-y-0.5">
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>Add Playlist Song</span>
+                        <input
+                          type="file"
+                          accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac"
+                          multiple
+                          onChange={handleMusicListPick}
+                          className="sr-only"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {musicTracks.length > 0 ? (
+                    <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                      {musicTracks.map((track, idx) => {
+                        const isSelected = track.id === activeMusicTrackId;
+                        return (
+                          <div
+                            key={track.id}
+                            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                              isSelected
+                                ? 'border-[#df6798] bg-[#fff3f8]'
+                                : 'border-[#f2d8e3] bg-[#fffafc]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onSelectMusicTrack(track.id)}
+                              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left font-medium text-[#5e2942] hover:text-[#b8295c]"
+                            >
+                              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-[#ffe8f1] text-[11px] font-bold text-[#b8295c] tabular-nums">
+                                {isSelected && isMusicListPlaying ? (
+                                  <Pause className="h-3 w-3" />
+                                ) : isSelected ? (
+                                  <Play className="h-3 w-3" />
+                                ) : (
+                                  idx + 1
+                                )}
+                              </span>
+                              <span className="truncate">{track.name}</span>
+                            </button>
+
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => onSelectMusicTrack(track.id)}
+                                className="cursor-pointer rounded-full border border-[#f2c8d8] bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#8d3a5c] hover:border-[#df6798]"
+                              >
+                                {isSelected && isMusicListPlaying
+                                  ? 'Playing'
+                                  : isSelected
+                                    ? 'Active'
+                                    : 'Play'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void deletePlaylistTrack(track.id, isAdmin)
+                                }
+                                aria-label={`Delete playlist track ${track.name}`}
+                                className="grid h-7 w-7 cursor-pointer place-items-center rounded-full text-[#9c657d] hover:bg-[#ffe5ef] hover:text-[#b8295c]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : null}
                 </div>
 
                 {/* Home Screen Text Editor */}
@@ -955,6 +1181,11 @@ export function AdminPanelModal({
                   </div>
                 </div>
               </div>
+            ) : activeTab === 'photos' ? (
+              <AdminPhotoManager
+                onToast={onToast}
+                onOpenGallery={() => jumpToPage('memories')}
+              />
             ) : activeTab === 'questions' ? (
               /* Questions Editor Tab */
               <div className="space-y-4">

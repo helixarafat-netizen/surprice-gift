@@ -1,30 +1,60 @@
-export interface StoredAudio {
-  id: 'current';
+export type AudioLibraryScope = 'music' | 'welcome';
+
+export interface MusicTrackItem {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  createdAt: number;
+  url: string;
+  isBlobUrl?: boolean;
+}
+
+interface StoredPlaylistRecord {
+  id: string;
   data?: ArrayBuffer;
   blob?: Blob;
   type: string;
   name: string;
-  updatedAt: number;
+  size: number;
+  createdAt: number;
 }
 
-export interface LoadedAudio {
-  blob: Blob;
+interface ServerAudioTrackMeta {
+  id: string;
   name: string;
-  updatedAt: number;
-  url?: string;
+  mimeType: string;
+  size: number;
+  createdAt: number;
+  url: string;
 }
 
-interface ServerAudioMeta {
+interface ServerAudioLibraryResponse {
   ok?: boolean;
+  scope?: AudioLibraryScope;
   hasAudio?: boolean;
-  name?: string;
-  mimeType?: string;
-  updatedAt?: number;
-  url?: string;
+  activeTrackId?: string | null;
+  tracks?: ServerAudioTrackMeta[];
 }
 
 const DB_NAME = 'SweetheartAudioDB';
-const STORE_NAME = 'tracks';
+const DB_VERSION = 3;
+const LEGACY_STORE = 'tracks';
+const PLAYLIST_STORE = 'playlist';
+const WELCOME_PLAYLIST_STORE = 'welcome_playlist';
+const SETTINGS_STORE = 'settings';
+const ACTIVE_TRACK_LOCAL_KEY = 'sweetheartActiveTrackId_v1';
+const WELCOME_ACTIVE_TRACK_LOCAL_KEY = 'sweetheartWelcomeActiveTrackId_v1';
+
+function getStoreName(scope: AudioLibraryScope): string {
+  return scope === 'welcome' ? WELCOME_PLAYLIST_STORE : PLAYLIST_STORE;
+}
+
+function getActiveLocalKey(scope: AudioLibraryScope): string {
+  return scope === 'welcome'
+    ? WELCOME_ACTIVE_TRACK_LOCAL_KEY
+    : ACTIVE_TRACK_LOCAL_KEY;
+}
 
 function openAudioDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -32,11 +62,20 @@ function openAudioDB(): Promise<IDBDatabase> {
       reject(new Error('IndexedDB unavailable'));
       return;
     }
-    const request = indexedDB.open(DB_NAME, 1);
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, {keyPath: 'id'});
+      if (!db.objectStoreNames.contains(LEGACY_STORE)) {
+        db.createObjectStore(LEGACY_STORE, {keyPath: 'id'});
+      }
+      if (!db.objectStoreNames.contains(PLAYLIST_STORE)) {
+        db.createObjectStore(PLAYLIST_STORE, {keyPath: 'id'});
+      }
+      if (!db.objectStoreNames.contains(WELCOME_PLAYLIST_STORE)) {
+        db.createObjectStore(WELCOME_PLAYLIST_STORE, {keyPath: 'id'});
+      }
+      if (!db.objectStoreNames.contains(SETTINGS_STORE)) {
+        db.createObjectStore(SETTINGS_STORE, {keyPath: 'key'});
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -44,12 +83,107 @@ function openAudioDB(): Promise<IDBDatabase> {
   });
 }
 
-async function putAudioRecordInDb(record: StoredAudio): Promise<boolean> {
+function readLocalActiveTrackId(scope: AudioLibraryScope): string | null {
+  try {
+    return window.localStorage.getItem(getActiveLocalKey(scope));
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalActiveTrackId(
+  trackId: string | null,
+  scope: AudioLibraryScope,
+): void {
+  try {
+    const key = getActiveLocalKey(scope);
+    if (trackId) {
+      window.localStorage.setItem(key, trackId);
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+async function getAllLocalPlaylistRecords(
+  scope: AudioLibraryScope,
+): Promise<StoredPlaylistRecord[]> {
+  const storeName = getStoreName(scope);
+  try {
+    const db = await openAudioDB();
+    const playlistItems = await new Promise<StoredPlaylistRecord[]>(
+      (resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).getAll();
+        req.onsuccess = () =>
+          resolve(
+            Array.isArray(req.result)
+              ? (req.result as StoredPlaylistRecord[])
+              : [],
+          );
+        req.onerror = () => reject(req.error);
+      },
+    );
+
+    if (playlistItems.length > 0) {
+      return playlistItems.sort((a, b) => a.createdAt - b.createdAt);
+    }
+
+    // Migrate legacy v1 single track into music playlist if empty
+    if (scope === 'music') {
+      const legacy = await new Promise<
+        | {
+            id: string;
+            data?: ArrayBuffer;
+            blob?: Blob;
+            type: string;
+            name: string;
+            updatedAt: number;
+          }
+        | undefined
+      >((resolve, reject) => {
+        const tx = db.transaction(LEGACY_STORE, 'readonly');
+        const req = tx.objectStore(LEGACY_STORE).get('current');
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+
+      if (legacy && (legacy.data instanceof ArrayBuffer || legacy.blob)) {
+        const data =
+          legacy.data instanceof ArrayBuffer
+            ? legacy.data
+            : await legacy.blob!.arrayBuffer();
+        const migrated: StoredPlaylistRecord = {
+          id: `track_${legacy.updatedAt || Date.now()}`,
+          data,
+          type: legacy.type || 'audio/mpeg',
+          name: legacy.name || 'Our Song',
+          size: data.byteLength,
+          createdAt: legacy.updatedAt || Date.now(),
+        };
+        await putPlaylistRecord(migrated, scope);
+        return [migrated];
+      }
+    }
+
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+async function putPlaylistRecord(
+  record: StoredPlaylistRecord,
+  scope: AudioLibraryScope,
+): Promise<boolean> {
+  const storeName = getStoreName(scope);
   try {
     const db = await openAudioDB();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const req = tx.objectStore(STORE_NAME).put(record);
+      const tx = db.transaction(storeName, 'readwrite');
+      const req = tx.objectStore(storeName).put(record);
       req.onsuccess = () => resolve();
       req.onerror = () => reject(req.error);
     });
@@ -59,49 +193,59 @@ async function putAudioRecordInDb(record: StoredAudio): Promise<boolean> {
   }
 }
 
-export async function getSavedAudio(): Promise<LoadedAudio | null> {
+async function deletePlaylistRecord(
+  trackId: string,
+  scope: AudioLibraryScope,
+): Promise<void> {
+  const storeName = getStoreName(scope);
   try {
     const db = await openAudioDB();
-    const record = await new Promise<StoredAudio | undefined>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).get('current');
-      req.onsuccess = () => resolve(req.result as StoredAudio | undefined);
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readwrite');
+      const req = tx.objectStore(storeName).delete(trackId);
+      req.onsuccess = () => resolve();
       req.onerror = () => reject(req.error);
     });
-    if (!record) return null;
-
-    if (record.data instanceof ArrayBuffer) {
-      return {
-        blob: new Blob([record.data], {type: record.type || 'audio/mpeg'}),
-        name: record.name,
-        updatedAt: record.updatedAt,
-      };
-    }
-    if (record.blob) {
-      return {
-        blob: record.blob,
-        name: record.name,
-        updatedAt: record.updatedAt,
-      };
-    }
-    return null;
   } catch {
-    return null;
+    // Ignore
   }
 }
 
+function recordToMusicItem(record: StoredPlaylistRecord): MusicTrackItem | null {
+  let blob: Blob | null = null;
+  if (record.data instanceof ArrayBuffer) {
+    blob = new Blob([record.data], {type: record.type || 'audio/mpeg'});
+  } else if (record.blob) {
+    blob = record.blob;
+  }
+  if (!blob) return null;
+  return {
+    id: record.id,
+    name: record.name,
+    mimeType: record.type || 'audio/mpeg',
+    size: record.size || blob.size,
+    createdAt: record.createdAt,
+    url: URL.createObjectURL(blob),
+    isBlobUrl: true,
+  };
+}
+
 async function uploadBufferToServer(
+  id: string,
   buffer: ArrayBuffer,
   name: string,
   mimeType: string,
+  scope: AudioLibraryScope,
 ): Promise<boolean> {
   try {
-    const res = await fetch('/api/audio', {
+    const res = await fetch(`/api/audio?scope=${encodeURIComponent(scope)}`, {
       method: 'POST',
       headers: {
         'Content-Type': mimeType || 'audio/mpeg',
+        'x-audio-id': id,
         'x-audio-name': encodeURIComponent(name),
         'x-audio-type': mimeType || 'audio/mpeg',
+        'x-audio-scope': scope,
       },
       body: buffer,
     });
@@ -111,123 +255,192 @@ async function uploadBufferToServer(
   }
 }
 
-export async function saveAudioTrack(file: File): Promise<{
-  audio: LoadedAudio;
+export function createTrackId(): string {
+  return `track_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export async function saveAudioTrackToLibrary(
+  file: File,
+  trackId: string,
+  scope: AudioLibraryScope = 'music',
+): Promise<{
   savedLocally: boolean;
   savedOnServer: boolean;
 }> {
   const cleanName = file.name.replace(/\.[^/.]+$/, '').trim() || 'Our Song';
   const mimeType = file.type || 'audio/mpeg';
-  const updatedAt = Date.now();
-  // Read bytes before opening IndexedDB transaction so mobile browsers never lose file handle
+  const createdAt = Date.now();
   const buffer = await file.arrayBuffer();
-  const record: StoredAudio = {
-    id: 'current',
+
+  const record: StoredPlaylistRecord = {
+    id: trackId,
     data: buffer,
     type: mimeType,
     name: cleanName,
-    updatedAt,
+    size: buffer.byteLength,
+    createdAt,
   };
 
+  writeLocalActiveTrackId(trackId, scope);
   const [savedLocally, savedOnServer] = await Promise.all([
-    putAudioRecordInDb(record),
-    uploadBufferToServer(buffer, cleanName, mimeType),
+    putPlaylistRecord(record, scope),
+    uploadBufferToServer(trackId, buffer, cleanName, mimeType, scope),
   ]);
 
-  return {
-    audio: {
-      blob: new Blob([buffer], {type: mimeType}),
-      name: cleanName,
-      updatedAt,
-    },
-    savedLocally,
-    savedOnServer,
-  };
+  return {savedLocally, savedOnServer};
 }
 
-export async function syncAndLoadSavedAudio(): Promise<LoadedAudio | null> {
-  const localAudio = await getSavedAudio();
-
+export async function setActiveAudioTrack(
+  trackId: string | null,
+  scope: AudioLibraryScope = 'music',
+): Promise<void> {
+  writeLocalActiveTrackId(trackId, scope);
   try {
-    const metaRes = await fetch('/api/audio', {cache: 'no-store'});
-    if (!metaRes.ok) {
-      return localAudio;
-    }
-    const meta = (await metaRes.json()) as ServerAudioMeta;
-    if (meta.hasAudio && meta.url && meta.name) {
-      // If local IndexedDB already holds this exact version, return it immediately
-      if (
-        localAudio &&
-        localAudio.name === meta.name &&
-        Math.abs(localAudio.updatedAt - (meta.updatedAt || 0)) < 5000
-      ) {
-        return localAudio;
-      }
-
-      // Download server audio file and cache in IndexedDB so it stays available everywhere
-      try {
-        const fileRes = await fetch(meta.url, {cache: 'no-store'});
-        if (fileRes.ok) {
-          const buffer = await fileRes.arrayBuffer();
-          const mimeType = meta.mimeType || 'audio/mpeg';
-          const updatedAt = meta.updatedAt || Date.now();
-          await putAudioRecordInDb({
-            id: 'current',
-            data: buffer,
-            type: mimeType,
-            name: meta.name,
-            updatedAt,
-          });
-          return {
-            blob: new Blob([buffer], {type: mimeType}),
-            name: meta.name,
-            updatedAt,
-          };
-        }
-      } catch {
-        // Fallback to direct streaming URL from server
-        return {
-          blob: new Blob([], {type: meta.mimeType || 'audio/mpeg'}),
-          name: meta.name,
-          updatedAt: meta.updatedAt || Date.now(),
-          url: meta.url,
-        };
-      }
-    }
-
-    // Server has no audio yet, but local IndexedDB has one -> re-sync to server
-    if (!meta.hasAudio && localAudio && localAudio.blob.size > 0) {
-      const buffer = await localAudio.blob.arrayBuffer();
-      void uploadBufferToServer(
-        buffer,
-        localAudio.name,
-        localAudio.blob.type || 'audio/mpeg',
-      );
-      return localAudio;
-    }
-  } catch {
-    // Offline or static hosting -> fallback to IndexedDB
-  }
-
-  return localAudio;
-}
-
-export async function clearSavedAudio(): Promise<void> {
-  try {
-    const db = await openAudioDB();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const req = tx.objectStore(STORE_NAME).delete('current');
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+    await fetch(`/api/audio/active?scope=${encodeURIComponent(scope)}`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({trackId, scope}),
     });
   } catch {
-    // Ignore
+    // Ignore offline error
   }
+}
+
+export async function removeAudioTrackFromLibrary(
+  trackId: string,
+  scope: AudioLibraryScope = 'music',
+): Promise<void> {
+  await deletePlaylistRecord(trackId, scope);
+  try {
+    await fetch(
+      `/api/audio/${encodeURIComponent(trackId)}?scope=${encodeURIComponent(scope)}`,
+      {
+        method: 'DELETE',
+      },
+    );
+  } catch {
+    // Ignore offline error
+  }
+}
+
+export async function syncAndLoadMusicLibrary(
+  scope: AudioLibraryScope = 'music',
+): Promise<{
+  tracks: MusicTrackItem[];
+  activeTrackId: string | null;
+}> {
+  const localRecords = await getAllLocalPlaylistRecords(scope);
+  const localMap = new Map<string, StoredPlaylistRecord>(
+    localRecords.map((r) => [r.id, r]),
+  );
 
   try {
-    await fetch('/api/audio', {method: 'DELETE'});
+    const res = await fetch(`/api/audio?scope=${encodeURIComponent(scope)}`, {
+      cache: 'no-store',
+    });
+    if (res.ok) {
+      const data = (await res.json()) as ServerAudioLibraryResponse;
+      const serverTracks = Array.isArray(data.tracks) ? data.tracks : [];
+
+      if (serverTracks.length > 0) {
+        const mergedTracks: MusicTrackItem[] = [];
+        for (const st of serverTracks) {
+          const localRec = localMap.get(st.id);
+          if (localRec) {
+            const localItem = recordToMusicItem(localRec);
+            if (localItem) {
+              mergedTracks.push(localItem);
+              continue;
+            }
+          }
+          // Stream immediately from server and cache in IndexedDB in background
+          mergedTracks.push({
+            id: st.id,
+            name: st.name,
+            mimeType: st.mimeType,
+            size: st.size,
+            createdAt: st.createdAt,
+            url: st.url,
+            isBlobUrl: false,
+          });
+          void fetch(st.url)
+            .then((r) => (r.ok ? r.arrayBuffer() : null))
+            .then((buf) => {
+              if (!buf || buf.byteLength === 0) return;
+              return putPlaylistRecord(
+                {
+                  id: st.id,
+                  data: buf,
+                  type: st.mimeType || 'audio/mpeg',
+                  name: st.name,
+                  size: buf.byteLength,
+                  createdAt: st.createdAt,
+                },
+                scope,
+              );
+            })
+            .catch(() => {});
+        }
+
+        const activeId =
+          data.activeTrackId === null
+            ? null
+            : mergedTracks.some((t) => t.id === data.activeTrackId)
+              ? (data.activeTrackId ?? null)
+              : (mergedTracks[0]?.id ?? null);
+        writeLocalActiveTrackId(activeId, scope);
+        return {tracks: mergedTracks, activeTrackId: activeId};
+      }
+
+      // Server has no tracks yet, but local IndexedDB has saved tracks -> re-sync to server
+      if (localRecords.length > 0) {
+        const localItems = localRecords
+          .map(recordToMusicItem)
+          .filter((item): item is MusicTrackItem => Boolean(item));
+        const storedActive = readLocalActiveTrackId(scope);
+        const activeId =
+          storedActive && localItems.some((t) => t.id === storedActive)
+            ? storedActive
+            : (localItems[0]?.id ?? null);
+
+        void (async () => {
+          for (const rec of localRecords) {
+            const buf =
+              rec.data instanceof ArrayBuffer
+                ? rec.data
+                : rec.blob
+                  ? await rec.blob.arrayBuffer()
+                  : null;
+            if (buf && buf.byteLength > 0) {
+              await uploadBufferToServer(
+                rec.id,
+                buf,
+                rec.name,
+                rec.type,
+                scope,
+              );
+            }
+          }
+          await setActiveAudioTrack(activeId, scope);
+        })();
+
+        return {tracks: localItems, activeTrackId: activeId};
+      }
+    }
   } catch {
-    // Ignore
+    // Offline fallback to IndexedDB
   }
+
+  const localItems = localRecords
+    .map(recordToMusicItem)
+    .filter((item): item is MusicTrackItem => Boolean(item));
+  const storedActive = readLocalActiveTrackId(scope);
+  const activeId =
+    storedActive === ''
+      ? null
+      : storedActive && localItems.some((t) => t.id === storedActive)
+        ? storedActive
+        : (localItems[0]?.id ?? null);
+
+  return {tracks: localItems, activeTrackId: activeId};
 }

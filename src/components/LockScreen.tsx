@@ -28,16 +28,16 @@ export function LockScreen({onUnlock}: LockScreenProps) {
         setMood('happy');
         moodTimerRef.current = window.setTimeout(() => {
           onUnlock();
-        }, 420);
+        }, 180);
       } else {
         setError('Oops! Wrong PIN — Bubu & Dudu are pouting! 💢');
         setMood('angry');
         setShake(true);
-        window.setTimeout(() => setShake(false), 400);
+        window.setTimeout(() => setShake(false), 360);
         setEnteredPin('');
         moodTimerRef.current = window.setTimeout(() => {
           setMood('neutral');
-        }, 1800);
+        }, 1600);
       }
     },
     [onUnlock],
@@ -51,7 +51,7 @@ export function LockScreen({onUnlock}: LockScreenProps) {
         if (prev.length >= 4) return prev;
         const next = prev + digit;
         if (next.length === 4) {
-          window.setTimeout(() => attemptUnlock(next), 180);
+          window.setTimeout(() => attemptUnlock(next), 60);
         }
         return next;
       });
@@ -88,7 +88,7 @@ export function LockScreen({onUnlock}: LockScreenProps) {
 
   return (
     <div className="relative z-30 grid min-h-screen place-items-center px-5 py-8">
-      <div className="animate-pop-in w-full max-w-[430px] rounded-[32px] border border-[#f5d5e1] bg-white/85 px-7 py-8 text-center shadow-[0_24px_65px_rgba(196,84,130,0.16)] backdrop-blur-xl transition-all duration-300 hover:border-[#ebafc6] hover:shadow-[0_28px_75px_rgba(196,84,130,0.22)]">
+      <div className="animate-pop-in w-full max-w-[430px] rounded-[32px] border border-[#f5d5e1] bg-white/95 px-7 py-8 text-center shadow-[0_24px_65px_rgba(196,84,130,0.16)] transition-colors duration-200 hover:border-[#ebafc6]">
         <div className="mb-2 flex justify-center">
           <BubuDuduDuo size="sm" mood={mood} />
         </div>
@@ -134,7 +134,7 @@ export function LockScreen({onUnlock}: LockScreenProps) {
               key={digit}
               type="button"
               onClick={() => handleDigit(digit)}
-              className="group relative h-14 cursor-pointer rounded-2xl border border-[#f5d5e1] bg-[#fff5f9] text-lg font-bold text-[#7d3655] shadow-[0_4px_0_#f1c7d7] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#e69eb9] hover:bg-[#ffe9f1] hover:text-[#b8295c] active:translate-y-0.5 active:shadow-[0_1px_0_#f1c7d7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
+              className="group relative h-14 cursor-pointer rounded-2xl border border-[#f5d5e1] bg-[#fff5f9] text-lg font-bold text-[#7d3655] shadow-[0_4px_0_#f1c7d7] transition-transform duration-100 active:translate-y-0.5 active:shadow-[0_1px_0_#f1c7d7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
             >
               {digit}
             </button>
@@ -144,7 +144,7 @@ export function LockScreen({onUnlock}: LockScreenProps) {
             type="button"
             onClick={handleClear}
             aria-label="Clear PIN"
-            className="flex h-14 cursor-pointer items-center justify-center gap-1 rounded-2xl border border-[#f5d5e1] bg-white text-xs font-semibold text-[#8e536d] shadow-[0_4px_0_#f1c7d7] transition-all duration-150 hover:-translate-y-0.5 hover:bg-[#fff5f9] hover:text-[#b8295c] active:translate-y-0.5 active:shadow-[0_1px_0_#f1c7d7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
+            className="flex h-14 cursor-pointer items-center justify-center gap-1 rounded-2xl border border-[#f5d5e1] bg-white text-xs font-semibold text-[#8e536d] shadow-[0_4px_0_#f1c7d7] transition-transform duration-100 active:translate-y-0.5 active:shadow-[0_1px_0_#f1c7d7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>Clear</span>
@@ -153,7 +153,7 @@ export function LockScreen({onUnlock}: LockScreenProps) {
           <button
             type="button"
             onClick={() => handleDigit('0')}
-            className="h-14 cursor-pointer rounded-2xl border border-[#f5d5e1] bg-[#fff5f9] text-lg font-bold text-[#7d3655] shadow-[0_4px_0_#f1c7d7] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#e69eb9] hover:bg-[#ffe9f1] hover:text-[#b8295c] active:translate-y-0.5 active:shadow-[0_1px_0_#f1c7d7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
+            className="h-14 cursor-pointer rounded-2xl border border-[#f5d5e1] bg-[#fff5f9] text-lg font-bold text-[#7d3655] shadow-[0_4px_0_#f1c7d7] transition-transform duration-100 active:translate-y-0.5 active:shadow-[0_1px_0_#f1c7d7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
           >
             0
           </button>
@@ -162,7 +162,7 @@ export function LockScreen({onUnlock}: LockScreenProps) {
             type="button"
             onClick={handleBackspace}
             aria-label="Backspace"
-            className="flex h-14 cursor-pointer items-center justify-center rounded-2xl border border-[#f5d5e1] bg-white text-sm font-semibold text-[#8e536d] shadow-[0_4px_0_#f1c7d7] transition-all duration-150 hover:-translate-y-0.5 hover:bg-[#fff5f9] hover:text-[#b8295c] active:translate-y-0.5 active:shadow-[0_1px_0_#f1c7d7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
+            className="flex h-14 cursor-pointer items-center justify-center rounded-2xl border border-[#f5d5e1] bg-white text-sm font-semibold text-[#8e536d] shadow-[0_4px_0_#f1c7d7] transition-transform duration-100 active:translate-y-0.5 active:shadow-[0_1px_0_#f1c7d7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
           >
             <Delete className="h-4 w-4" />
           </button>

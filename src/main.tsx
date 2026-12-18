@@ -1,6 +1,7 @@
 import {Component, ErrorInfo, ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import {MusicProvider} from './context/MusicContext';
 import './index.css';
 
 interface ErrorBoundaryState {
@@ -48,6 +49,8 @@ class AppErrorBoundary extends Component<{children: ReactNode}, ErrorBoundarySta
 
 createRoot(document.getElementById('root')!).render(
   <AppErrorBoundary>
-    <App />
+    <MusicProvider>
+      <App />
+    </MusicProvider>
   </AppErrorBoundary>,
 );

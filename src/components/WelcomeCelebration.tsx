@@ -39,7 +39,7 @@ export function WelcomeCelebration({
       <button
         type="button"
         onClick={onBack}
-        className="animate-welcome-rise absolute top-5 left-5 z-20 inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#f2c8d8] bg-white/90 px-4 py-2.5 text-sm font-semibold text-[#7d3655] shadow-[0_6px_20px_rgba(184,72,117,0.14)] backdrop-blur-sm transition-all duration-150 hover:-translate-y-0.5 hover:border-[#df6798] hover:bg-white hover:text-[#b8295c] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
+        className="animate-welcome-rise absolute top-5 left-5 z-20 inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#f2c8d8] bg-white/95 px-4 py-2.5 text-sm font-semibold text-[#7d3655] shadow-[0_6px_20px_rgba(184,72,117,0.14)] transition-transform duration-150 hover:-translate-y-0.5 hover:border-[#df6798] hover:bg-white hover:text-[#b8295c] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b]"
       >
         <ArrowLeft className="h-4 w-4" />
         <span>Back</span>
@@ -49,7 +49,7 @@ export function WelcomeCelebration({
       <button
         type="button"
         onClick={onToggleMusic}
-        className="animate-welcome-rise absolute top-5 right-5 z-20 inline-flex max-w-[190px] cursor-pointer items-center gap-2 rounded-full border border-[#f2c8d8] bg-white/90 px-3.5 py-2.5 text-xs font-semibold text-[#7d3655] shadow-[0_6px_20px_rgba(184,72,117,0.14)] backdrop-blur-sm transition-all duration-150 hover:-translate-y-0.5 hover:border-[#df6798] hover:bg-white hover:text-[#b8295c]"
+        className="animate-welcome-rise absolute top-5 right-5 z-20 inline-flex max-w-[190px] cursor-pointer items-center gap-2 rounded-full border border-[#f2c8d8] bg-white/95 px-3.5 py-2.5 text-xs font-semibold text-[#7d3655] shadow-[0_6px_20px_rgba(184,72,117,0.14)] transition-transform duration-150 hover:-translate-y-0.5 hover:border-[#df6798] hover:bg-white hover:text-[#b8295c]"
       >
         {isMusicPlaying ? (
           <Pause className="h-3.5 w-3.5 shrink-0 text-[#c93b6b]" />
@@ -73,7 +73,7 @@ export function WelcomeCelebration({
         {CELEBRATION_EMOJIS.map((item, idx) => (
           <span
             key={idx}
-            className="animate-celebration-float absolute select-none drop-shadow-[0_6px_12px_rgba(201,59,107,0.2)]"
+            className="animate-celebration-float absolute select-none"
             style={
               {
                 left: item.left,

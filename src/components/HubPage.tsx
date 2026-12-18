@@ -136,7 +136,7 @@ export function HubPage({homeConfig, onBearHappy}: HubPageProps) {
         </div>
 
         {/* Frosted Romantic Keepsake Subtitle Card */}
-        <div className="relative mx-auto mt-5 max-w-xl rounded-[24px] border border-white/85 bg-white/60 px-5 py-4 shadow-[0_10px_28px_rgba(184,72,117,0.09)] backdrop-blur-md sm:px-7 sm:py-5">
+        <div className="relative mx-auto mt-5 max-w-xl rounded-[24px] border border-white/85 bg-white/82 px-5 py-4 shadow-[0_10px_28px_rgba(184,72,117,0.09)] sm:px-7 sm:py-5">
           <p className="font-display text-base leading-relaxed font-medium italic whitespace-pre-line text-[#5e2942] sm:text-[19px]">
             “{homeConfig.subtitle}”
           </p>
@@ -144,7 +144,7 @@ export function HubPage({homeConfig, onBearHappy}: HubPageProps) {
 
         {/* Live Relationship Counter Strip (Since Feb 23, 2026) */}
         <div className="relative mx-auto mt-6 grid max-w-2xl grid-cols-1 gap-3 text-left sm:grid-cols-2">
-          <div className="rounded-2xl border border-white/85 bg-white/75 px-4 py-3.5 shadow-sm backdrop-blur-md">
+          <div className="rounded-2xl border border-white/85 bg-white/88 px-4 py-3.5 shadow-sm">
             <p className="text-[10px] font-bold tracking-[0.2em] text-[#b45b81] uppercase">
               Together Since Feb 23, 2026 💗
             </p>
@@ -159,7 +159,7 @@ export function HubPage({homeConfig, onBearHappy}: HubPageProps) {
             </p>
           </div>
 
-          <div className="rounded-2xl border border-white/85 bg-white/75 px-4 py-3.5 shadow-sm backdrop-blur-md">
+          <div className="rounded-2xl border border-white/85 bg-white/88 px-4 py-3.5 shadow-sm">
             <p className="text-[10px] font-bold tracking-[0.2em] text-[#7e3af2] uppercase">
               {stats.is23rdToday
                 ? `Today · ${upcoming.formattedDate} 🎉`

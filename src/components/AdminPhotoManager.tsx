@@ -1,0 +1,818 @@
+import {ChangeEvent, useCallback, useEffect, useRef, useState} from 'react';
+import {
+  Camera,
+  ImagePlus,
+  Music2,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  Save,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  createPhotoWithMusic,
+  deletePhotoRecord,
+  type GalleryPhotoItem,
+  PHOTO_LIBRARY_CHANGED_EVENT,
+  stripFileExtension,
+  syncAndLoadPhotos,
+  updatePhotoWithMusic,
+  validateAudioFile,
+  validateImageFile,
+} from '../utils/photoDb';
+
+interface AdminPhotoManagerProps {
+  onToast: (message: string) => void;
+  onOpenGallery: () => void;
+}
+
+export function AdminPhotoManager({
+  onToast,
+  onOpenGallery,
+}: AdminPhotoManagerProps) {
+  const [photos, setPhotos] = useState<GalleryPhotoItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  // Add New Photo form state
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [captionDraft, setCaptionDraft] = useState('');
+  const [musicFile, setMusicFile] = useState<File | null>(null);
+  const [musicPreviewUrl, setMusicPreviewUrl] = useState<string | null>(null);
+  const [musicTitleDraft, setMusicTitleDraft] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [savingNew, setSavingNew] = useState(false);
+
+  // Edit Existing Photo form state
+  const [editingPhoto, setEditingPhoto] = useState<GalleryPhotoItem | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editCaption, setEditCaption] = useState('');
+  const [editMusicTitle, setEditMusicTitle] = useState('');
+  const [editNewMusicFile, setEditNewMusicFile] = useState<File | null>(null);
+  const [editMusicPreviewUrl, setEditMusicPreviewUrl] = useState<string | null>(
+    null,
+  );
+  const [editRemoveMusic, setEditRemoveMusic] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Delete confirmation state
+  const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
+  const [deletingUid, setDeletingUid] = useState<string | null>(null);
+
+  // Lightweight preview audio player (kept out of DOM to avoid duplicate <audio> tags)
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [previewPlayingKey, setPreviewPlayingKey] = useState<
+    'new' | 'edit' | null
+  >(null);
+
+  const stopPreviewAudio = useCallback(() => {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current.currentTime = 0;
+      previewAudioRef.current = null;
+    }
+    setPreviewPlayingKey(null);
+  }, []);
+
+  const togglePreviewAudio = useCallback(
+    (key: 'new' | 'edit', src: string | null) => {
+      if (!src) return;
+      if (previewPlayingKey === key && previewAudioRef.current) {
+        stopPreviewAudio();
+        return;
+      }
+      stopPreviewAudio();
+      const audio = new Audio(src);
+      previewAudioRef.current = audio;
+      audio.onended = () => setPreviewPlayingKey(null);
+      audio.onerror = () => {
+        setPreviewPlayingKey(null);
+        onToast('Could not preview this audio file.');
+      };
+      audio
+        .play()
+        .then(() => setPreviewPlayingKey(key))
+        .catch(() => {
+          setPreviewPlayingKey(null);
+          onToast('Tap Play again to preview audio.');
+        });
+    },
+    [onToast, previewPlayingKey, stopPreviewAudio],
+  );
+
+  const revokeUrls = useCallback((items: GalleryPhotoItem[]) => {
+    for (const item of items) {
+      if (item.isImageBlobUrl && item.imageUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(item.imageUrl);
+      }
+      if (
+        item.isMusicBlobUrl &&
+        item.musicUrl &&
+        item.musicUrl.startsWith('blob:')
+      ) {
+        URL.revokeObjectURL(item.musicUrl);
+      }
+    }
+  }, []);
+
+  const loadPhotos = useCallback(async () => {
+    try {
+      const next = await syncAndLoadPhotos();
+      setPhotos((prev) => {
+        revokeUrls(prev);
+        return next;
+      });
+    } catch {
+      onToast('Could not load saved photos.');
+    } finally {
+      setLoading(false);
+    }
+  }, [onToast, revokeUrls]);
+
+  useEffect(() => {
+    void loadPhotos();
+    const onChanged = () => {
+      void loadPhotos();
+    };
+    window.addEventListener(PHOTO_LIBRARY_CHANGED_EVENT, onChanged);
+    return () => {
+      window.removeEventListener(PHOTO_LIBRARY_CHANGED_EVENT, onChanged);
+    };
+  }, [loadPhotos]);
+
+  useEffect(() => {
+    return () => {
+      stopPreviewAudio();
+      if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+      if (musicPreviewUrl) URL.revokeObjectURL(musicPreviewUrl);
+      if (editMusicPreviewUrl) URL.revokeObjectURL(editMusicPreviewUrl);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleNewImagePick = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    e.target.value = '';
+    if (!file) return;
+
+    const err = validateImageFile(file);
+    if (err) {
+      setFormError(err);
+      onToast(err);
+      return;
+    }
+
+    setFormError(null);
+    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+    setImageFile(file);
+    setImagePreviewUrl(URL.createObjectURL(file));
+    if (!titleDraft.trim()) {
+      setTitleDraft(stripFileExtension(file.name));
+    }
+  };
+
+  const handleNewMusicPick = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    e.target.value = '';
+    if (!file) return;
+
+    const err = validateAudioFile(file);
+    if (err) {
+      setFormError(err);
+      onToast(err);
+      return;
+    }
+
+    stopPreviewAudio();
+    setFormError(null);
+    if (musicPreviewUrl) URL.revokeObjectURL(musicPreviewUrl);
+    setMusicFile(file);
+    setMusicPreviewUrl(URL.createObjectURL(file));
+    if (!musicTitleDraft.trim()) {
+      setMusicTitleDraft(stripFileExtension(file.name) || 'Our Special Song');
+    }
+  };
+
+  const clearNewMusic = () => {
+    if (previewPlayingKey === 'new') stopPreviewAudio();
+    if (musicPreviewUrl) URL.revokeObjectURL(musicPreviewUrl);
+    setMusicFile(null);
+    setMusicPreviewUrl(null);
+    setMusicTitleDraft('');
+  };
+
+  const resetNewForm = () => {
+    stopPreviewAudio();
+    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+    if (musicPreviewUrl) URL.revokeObjectURL(musicPreviewUrl);
+    setImageFile(null);
+    setImagePreviewUrl(null);
+    setTitleDraft('');
+    setCaptionDraft('');
+    setMusicFile(null);
+    setMusicPreviewUrl(null);
+    setMusicTitleDraft('');
+    setFormError(null);
+  };
+
+  const handleSaveNewPhoto = async () => {
+    if (!imageFile) {
+      setFormError('Please select a photo (JPG, JPEG, PNG, or WEBP) first.');
+      return;
+    }
+    const imgErr = validateImageFile(imageFile);
+    if (imgErr) {
+      setFormError(imgErr);
+      return;
+    }
+    if (musicFile) {
+      const audErr = validateAudioFile(musicFile);
+      if (audErr) {
+        setFormError(audErr);
+        return;
+      }
+    }
+
+    setSavingNew(true);
+    setFormError(null);
+    stopPreviewAudio();
+    try {
+      const res = await createPhotoWithMusic({
+        imageFile,
+        title: titleDraft,
+        caption: captionDraft,
+        musicFile,
+        musicTitle: musicTitleDraft,
+      });
+      if (!res.savedLocally && !res.savedOnServer) {
+        setFormError('Failed to save photo. Storage may be unavailable.');
+        return;
+      }
+      resetNewForm();
+      onToast(
+        musicFile
+          ? 'Photo with song saved permanently 💕🎵'
+          : 'Photo saved permanently 📸',
+      );
+    } catch {
+      setFormError('Could not save photo. Please try again.');
+    } finally {
+      setSavingNew(false);
+    }
+  };
+
+  const startEditingPhoto = (photo: GalleryPhotoItem) => {
+    stopPreviewAudio();
+    if (editMusicPreviewUrl) URL.revokeObjectURL(editMusicPreviewUrl);
+    setEditingPhoto(photo);
+    setEditTitle(photo.title);
+    setEditCaption(photo.caption);
+    setEditMusicTitle(photo.musicTitle);
+    setEditNewMusicFile(null);
+    setEditMusicPreviewUrl(null);
+    setEditRemoveMusic(false);
+    setEditError(null);
+  };
+
+  const handleEditMusicPick = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    e.target.value = '';
+    if (!file) return;
+
+    const err = validateAudioFile(file);
+    if (err) {
+      setEditError(err);
+      onToast(err);
+      return;
+    }
+
+    stopPreviewAudio();
+    setEditError(null);
+    if (editMusicPreviewUrl) URL.revokeObjectURL(editMusicPreviewUrl);
+    setEditNewMusicFile(file);
+    setEditMusicPreviewUrl(URL.createObjectURL(file));
+    setEditRemoveMusic(false);
+    setEditMusicTitle(stripFileExtension(file.name) || 'Our Special Song');
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingPhoto) return;
+    setSavingEdit(true);
+    setEditError(null);
+    stopPreviewAudio();
+    try {
+      const res = await updatePhotoWithMusic({
+        uid: editingPhoto.uid,
+        localId: editingPhoto.localId,
+        title: editTitle,
+        caption: editCaption,
+        musicTitle: editMusicTitle,
+        newMusicFile: editNewMusicFile,
+        removeMusic: editRemoveMusic,
+      });
+      if (!res.ok) {
+        setEditError(res.error || 'Could not update photo.');
+        return;
+      }
+      if (editMusicPreviewUrl) URL.revokeObjectURL(editMusicPreviewUrl);
+      setEditingPhoto(null);
+      setEditNewMusicFile(null);
+      setEditMusicPreviewUrl(null);
+      onToast('Photo & music updated 💗');
+    } catch {
+      setEditError('Failed to save changes.');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleDeletePhoto = async (photo: GalleryPhotoItem) => {
+    setDeletingUid(photo.uid);
+    stopPreviewAudio();
+    try {
+      await deletePhotoRecord(photo.uid, photo.localId);
+      setConfirmDeleteUid(null);
+      if (editingPhoto?.uid === photo.uid) {
+        setEditingPhoto(null);
+      }
+      onToast('Photo deleted 🗑️');
+    } catch {
+      onToast('Could not delete photo.');
+    } finally {
+      setDeletingUid(null);
+    }
+  };
+
+  const effectiveEditAudioPreview = editRemoveMusic
+    ? null
+    : editMusicPreviewUrl || (editingPhoto?.hasMusic ? editingPhoto.musicUrl : null);
+
+  return (
+    <div className="space-y-6">
+      {/* Header Banner */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f2c8d8] bg-[#fff5f9] px-4 py-3">
+        <div>
+          <p className="flex items-center gap-1.5 text-xs font-bold text-[#6a2c48]">
+            <Camera className="h-4 w-4 text-[#c93b6b]" />
+            <span>Photo With Music Studio ({photos.length} saved)</span>
+          </p>
+          <p className="text-[11px] text-[#8f5770]">
+            Attach a dedicated song to any photo — clicking that photo plays only its song!
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onOpenGallery}
+          className="h-8 cursor-pointer rounded-full border border-[#f2c8d8] bg-white px-3.5 text-xs font-semibold text-[#7d3655] hover:border-[#df6798] hover:text-[#b8295c]"
+        >
+          Open Gallery
+        </button>
+      </div>
+
+      {/* Add New Photo With Music Form */}
+      <div className="space-y-4 rounded-2xl border border-[#f3cde0] bg-gradient-to-br from-[#fff9fc] to-white p-4 shadow-sm sm:p-5">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#5e2942]">
+            <Plus className="h-4 w-4 text-[#c93b6b]" />
+            <span>Add New Photo</span>
+          </h3>
+          {imageFile || titleDraft || captionDraft || musicFile ? (
+            <button
+              type="button"
+              onClick={resetNewForm}
+              className="cursor-pointer text-xs font-semibold text-[#8f5770] hover:text-[#b8295c]"
+            >
+              Clear form
+            </button>
+          ) : null}
+        </div>
+
+        {/* 1. Upload Photo (Required) + Live Preview */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-[140px_1fr]">
+          <div className="space-y-2">
+            <div className="relative grid h-36 w-full place-items-center overflow-hidden rounded-2xl border-2 border-dashed border-[#eab4c9] bg-[#fff5f9]">
+              {imagePreviewUrl ? (
+                <img
+                  src={imagePreviewUrl}
+                  alt="Selected preview"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="px-2 text-center text-[11px] text-[#9c657d]">
+                  <ImagePlus className="mx-auto mb-1 h-6 w-6 text-[#c93b6b]" />
+                  <span>Photo Preview</span>
+                </div>
+              )}
+            </div>
+            <label className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[#f2c8d8] bg-white px-3 text-xs font-semibold text-[#b8295c] shadow-sm hover:border-[#df6798] hover:bg-[#fff5f9]">
+              <Upload className="h-3.5 w-3.5" />
+              <span>{imageFile ? 'Change Photo' : 'Upload Photo *'}</span>
+              <input
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                onChange={handleNewImagePick}
+                className="sr-only"
+              />
+            </label>
+          </div>
+
+          <div className="space-y-3">
+            {/* 2. Photo Title */}
+            <div>
+              <label
+                htmlFor="admin-new-photo-title"
+                className="mb-1 block text-xs font-semibold text-[#6a2c48]"
+              >
+                Photo Title
+              </label>
+              <input
+                id="admin-new-photo-title"
+                type="text"
+                maxLength={120}
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                placeholder="e.g., Our First Meeting"
+                className="h-10 w-full rounded-xl border border-[#f0c5d6] bg-white px-3.5 text-sm text-[#4a2535] outline-none focus:border-[#c93b6b]"
+              />
+            </div>
+
+            {/* 3. Photo Description / Caption */}
+            <div>
+              <label
+                htmlFor="admin-new-photo-caption"
+                className="mb-1 block text-xs font-semibold text-[#6a2c48]"
+              >
+                Photo Description or Caption
+              </label>
+              <textarea
+                id="admin-new-photo-caption"
+                rows={2}
+                maxLength={500}
+                value={captionDraft}
+                onChange={(e) => setCaptionDraft(e.target.value)}
+                placeholder="Write a sweet memory or story behind this picture... 💕"
+                className="w-full resize-y rounded-xl border border-[#f0c5d6] bg-white p-3 text-sm text-[#4a2535] outline-none focus:border-[#c93b6b]"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* 4. Upload Music (Optional) + 5. Music Title + Audio Preview */}
+        <div className="rounded-2xl border border-[#f4dce6] bg-[#fffafd] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-bold text-[#6a2c48]">
+              <Music2 className="h-3.5 w-3.5 text-[#c93b6b]" />
+              <span>Attach Song to This Photo (Optional)</span>
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {musicPreviewUrl ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => togglePreviewAudio('new', musicPreviewUrl)}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-3 text-xs font-semibold text-white"
+                  >
+                    {previewPlayingKey === 'new' ? (
+                      <>
+                        <Pause className="h-3 w-3" />
+                        <span>Pause Preview</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-3 w-3" />
+                        <span>Preview Song</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearNewMusic}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-[#f2c8d8] bg-white px-2.5 text-xs font-semibold text-[#8f5770] hover:text-[#b8295c]"
+                  >
+                    <X className="h-3 w-3" />
+                    <span>Remove</span>
+                  </button>
+                </>
+              ) : null}
+
+              <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[#f2c8d8] bg-white px-3 text-xs font-semibold text-[#b8295c] hover:border-[#df6798]">
+                <Upload className="h-3 w-3" />
+                <span>{musicFile ? 'Replace Song' : 'Upload Music'}</span>
+                <input
+                  type="file"
+                  accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac"
+                  onChange={handleNewMusicPick}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+          </div>
+
+          {musicFile ? (
+            <div className="mt-3">
+              <label
+                htmlFor="admin-new-music-title"
+                className="mb-1 block text-[11px] font-semibold text-[#7f4e64]"
+              >
+                Music Title
+              </label>
+              <input
+                id="admin-new-music-title"
+                type="text"
+                maxLength={120}
+                value={musicTitleDraft}
+                onChange={(e) => setMusicTitleDraft(e.target.value)}
+                placeholder="Song title..."
+                className="h-9 w-full rounded-xl border border-[#f0c5d6] bg-white px-3 text-xs text-[#4a2535] outline-none focus:border-[#c93b6b]"
+              />
+            </div>
+          ) : (
+            <p className="mt-1.5 text-[11px] text-[#9c657d]">
+              Supports MP3, WAV, M4A, OGG, AAC. Leave empty to save photo without music.
+            </p>
+          )}
+        </div>
+
+        {formError ? (
+          <p className="text-xs font-semibold text-[#c93b6b]" role="alert">
+            {formError}
+          </p>
+        ) : null}
+
+        {/* 6. Save Photo Button */}
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={savingNew || !imageFile}
+            onClick={() => void handleSaveNewPhoto()}
+            className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-6 text-xs font-semibold text-white shadow-[0_6px_18px_rgba(201,59,107,0.28)] transition-transform hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Save className="h-3.5 w-3.5" />
+            <span>{savingNew ? 'Saving...' : 'Save Photo'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Edit Existing Photo Panel */}
+      {editingPhoto ? (
+        <div className="animate-pop-in space-y-4 rounded-2xl border-2 border-[#df6798] bg-[#fff8fb] p-4 shadow-md sm:p-5">
+          <div className="flex items-center justify-between gap-2 border-b border-[#f4d6e2] pb-2.5">
+            <h4 className="flex items-center gap-1.5 text-sm font-bold text-[#6a2c48]">
+              <Pencil className="h-3.5 w-3.5 text-[#c93b6b]" />
+              <span>Editing: {editingPhoto.title}</span>
+            </h4>
+            <button
+              type="button"
+              onClick={() => {
+                stopPreviewAudio();
+                setEditingPhoto(null);
+              }}
+              className="grid h-7 w-7 cursor-pointer place-items-center rounded-full text-[#8f5770] hover:bg-white hover:text-[#b8295c]"
+              aria-label="Cancel editing photo"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[100px_1fr]">
+            <img
+              src={editingPhoto.imageUrl}
+              alt={editingPhoto.title}
+              className="h-28 w-full rounded-xl object-cover sm:h-28 sm:w-[100px]"
+            />
+            <div className="space-y-2.5">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[#6a2c48]">
+                  Photo Title
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className="h-9 w-full rounded-xl border border-[#f0c5d6] bg-white px-3 text-xs text-[#4a2535] outline-none focus:border-[#c93b6b]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[#6a2c48]">
+                  Photo Description / Caption
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={500}
+                  value={editCaption}
+                  onChange={(e) => setEditCaption(e.target.value)}
+                  className="w-full resize-y rounded-xl border border-[#f0c5d6] bg-white p-2.5 text-xs text-[#4a2535] outline-none focus:border-[#c93b6b]"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Attached Song Controls for Existing Photo */}
+          <div className="rounded-xl border border-[#f2c8d8] bg-white p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-bold text-[#6a2c48]">
+                <Music2 className="h-3.5 w-3.5 text-[#c93b6b]" />
+                <span>
+                  {editRemoveMusic
+                    ? 'Attached song will be removed'
+                    : editNewMusicFile
+                      ? 'New song selected'
+                      : editingPhoto.hasMusic
+                        ? 'Current attached song'
+                        : 'No song attached'}
+                </span>
+              </span>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {effectiveEditAudioPreview ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      togglePreviewAudio('edit', effectiveEditAudioPreview)
+                    }
+                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-3 text-[11px] font-semibold text-white"
+                  >
+                    {previewPlayingKey === 'edit' ? (
+                      <>
+                        <Pause className="h-3 w-3" />
+                        <span>Pause</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-3 w-3" />
+                        <span>Preview</span>
+                      </>
+                    )}
+                  </button>
+                ) : null}
+
+                <label className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-[#f2c8d8] bg-[#fff5f9] px-3 text-[11px] font-semibold text-[#b8295c] hover:border-[#df6798]">
+                  <Upload className="h-3 w-3" />
+                  <span>
+                    {editingPhoto.hasMusic || editNewMusicFile
+                      ? 'Replace Song'
+                      : 'Attach Song'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac"
+                    onChange={handleEditMusicPick}
+                    className="sr-only"
+                  />
+                </label>
+
+                {(editingPhoto.hasMusic || editNewMusicFile) &&
+                !editRemoveMusic ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (previewPlayingKey === 'edit') stopPreviewAudio();
+                      setEditNewMusicFile(null);
+                      if (editMusicPreviewUrl) {
+                        URL.revokeObjectURL(editMusicPreviewUrl);
+                        setEditMusicPreviewUrl(null);
+                      }
+                      setEditRemoveMusic(true);
+                      setEditMusicTitle('');
+                    }}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-[#f2c8d8] bg-white px-2.5 text-[11px] font-semibold text-[#8f5770] hover:text-[#b8295c]"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>Remove Song</span>
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            {!editRemoveMusic && (editingPhoto.hasMusic || editNewMusicFile) ? (
+              <div className="mt-2.5">
+                <label className="mb-1 block text-[11px] font-medium text-[#7f4e64]">
+                  Music Title
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={editMusicTitle}
+                  onChange={(e) => setEditMusicTitle(e.target.value)}
+                  className="h-9 w-full rounded-xl border border-[#f0c5d6] bg-[#fffafd] px-3 text-xs text-[#4a2535] outline-none focus:border-[#c93b6b]"
+                />
+              </div>
+            ) : null}
+          </div>
+
+          {editError ? (
+            <p className="text-xs font-semibold text-[#c93b6b]" role="alert">
+              {editError}
+            </p>
+          ) : null}
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                stopPreviewAudio();
+                setEditingPhoto(null);
+              }}
+              className="h-9 cursor-pointer rounded-full border border-[#f2c8d8] bg-white px-4 text-xs font-semibold text-[#7d3655]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={savingEdit}
+              onClick={() => void handleSaveEdit()}
+              className="h-9 cursor-pointer rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-5 text-xs font-semibold text-white shadow-sm disabled:opacity-50"
+            >
+              {savingEdit ? 'Saving...' : 'Save Changes'}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Uploaded Photos List */}
+      <div className="space-y-2.5 border-t border-[#f4d6e2] pt-4">
+        <h3 className="text-xs font-semibold tracking-wider text-[#9c657d] uppercase">
+          Manage Uploaded Photos ({photos.length})
+        </h3>
+
+        {loading ? (
+          <p className="text-xs text-[#9c657d]">Loading saved photos...</p>
+        ) : photos.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-[#ebd0de] bg-[#fffafd] px-4 py-6 text-center text-xs text-[#9c657d]">
+            No photos uploaded yet. Use the form above to add a photo with or without a song!
+          </div>
+        ) : (
+          <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+            {photos.map((photo) => (
+              <div
+                key={photo.uid}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f2d8e3] bg-white p-2.5 shadow-xs"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <img
+                    src={photo.imageUrl}
+                    alt={photo.title}
+                    className="h-14 w-14 shrink-0 rounded-xl object-cover"
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-[#5e2942]">
+                      {photo.title}
+                    </p>
+                    <p className="line-clamp-1 text-[11px] text-[#8f5770]">
+                      {photo.caption}
+                    </p>
+                    <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] font-medium text-[#b8295c]">
+                      <Music2 className="h-3 w-3 shrink-0" />
+                      <span className="truncate">
+                        {photo.hasMusic
+                          ? photo.musicTitle || 'Attached Song'
+                          : 'No music attached'}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => startEditingPhoto(photo)}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-[#f2c8d8] bg-[#fff5f9] px-3 text-[11px] font-semibold text-[#7d3655] hover:border-[#df6798] hover:text-[#b8295c]"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    <span>Edit</span>
+                  </button>
+
+                  {confirmDeleteUid === photo.uid ? (
+                    <button
+                      type="button"
+                      disabled={deletingUid === photo.uid}
+                      onClick={() => void handleDeletePhoto(photo)}
+                      className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full bg-[#c93b6b] px-3 text-[11px] font-semibold text-white"
+                    >
+                      {deletingUid === photo.uid ? 'Deleting...' : 'Confirm'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteUid(photo.uid)}
+                      aria-label={`Delete ${photo.title}`}
+                      className="grid h-8 w-8 cursor-pointer place-items-center rounded-full border border-[#f2c8d8] bg-white text-[#9c657d] hover:bg-[#ffe5ef] hover:text-[#b8295c]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

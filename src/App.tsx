@@ -6,6 +6,8 @@ import {
   Home,
   Lock,
   Menu,
+  Play,
+  Settings2,
   ShieldCheck,
   Volume2,
   VolumeX,
@@ -24,6 +26,7 @@ import {LoveCalendarSection} from './components/LoveCalendarSection';
 import {LoveLetterSection} from './components/LoveLetterSection';
 import {MelodyPlayer} from './components/MelodyPlayer';
 import {MemoriesGallery} from './components/MemoriesGallery';
+import {MusicSettingsModal} from './components/MusicSettingsPanel';
 import {PianoGame} from './components/PianoGame';
 import {PuzzleGame} from './components/PuzzleGame';
 import {SecretGiftSection} from './components/ReasonsAndGift';
@@ -34,6 +37,7 @@ import {
   QuestionSection,
 } from './components/SurpriseFlowSections';
 import {WelcomeCelebration} from './components/WelcomeCelebration';
+import {useMusic} from './context/MusicContext';
 import {
   getHomeScreenConfig,
   getQuestions,
@@ -42,11 +46,6 @@ import {
   QuestionItem,
   SecretGiftConfig,
 } from './utils/adminAuth';
-import {
-  clearSavedAudio,
-  saveAudioTrack,
-  syncAndLoadSavedAudio,
-} from './utils/audioDb';
 import {
   getDhakaNow,
   getMonthlyAnniversaryWish,
@@ -60,7 +59,6 @@ import {
   checkAndTriggerDueSpecialDayNotification,
   registerAppServiceWorker,
 } from './utils/notificationService';
-import {romanticMelody} from './utils/romanticMelody';
 
 type AppStage =
   | 'locked'
@@ -94,7 +92,7 @@ export default function App() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [adminInitialTab, setAdminInitialTab] = useState<
-    'controls' | 'questions' | 'specialDays' | 'security'
+    'controls' | 'photos' | 'questions' | 'specialDays' | 'security'
   >('controls');
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -116,16 +114,26 @@ export default function App() {
     dateLabel: string;
   } | null>(null);
   const [birthdayCelebrationOpen, setBirthdayCelebrationOpen] = useState(false);
+  const [musicSettingsOpen, setMusicSettingsOpen] = useState(false);
 
-  // Persistent background audio state (Admin-uploaded song saved on server + IndexedDB)
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const audioUrlRef = useRef<string | null>(null);
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  const [trackName, setTrackName] = useState<string>('Play a song for us');
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [melodyPlaying, setMelodyPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
+  // Dual independent root music controller (Background Audio + Playlist Audio)
+  const {
+    bgTrackTitle,
+    bgEnabled,
+    bgIsPlaying,
+    bgAutoplayBlocked,
+    playlistIsPlaying,
+    playlistAutoplayBlocked,
+    playBackground,
+    pauseBackground,
+    toggleBackgroundPlay,
+    setBackgroundTheme,
+    playPlaylist,
+    pauseAllPlayers,
+    registerNotifier,
+    dismissBackgroundAutoplayNotice,
+    dismissPlaylistAutoplayNotice,
+  } = useMusic();
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -137,41 +145,18 @@ export default function App() {
     }, 2400);
   }, []);
 
-  // Load permanently saved song (server + IndexedDB) & register Service Worker on initial boot
   useEffect(() => {
-    let active = true;
+    registerNotifier(showToast);
+    return () => registerNotifier(null);
+  }, [registerNotifier, showToast]);
+
+  // Register Service Worker on boot & clean up toast timer on unmount
+  useEffect(() => {
     void registerAppServiceWorker();
-    void syncAndLoadSavedAudio().then((saved) => {
-      if (!active || !saved) return;
-      const nextUrl =
-        saved.blob.size > 0
-          ? URL.createObjectURL(saved.blob)
-          : saved.url || null;
-      if (!nextUrl) return;
-
-      const prev = audioUrlRef.current;
-      if (prev && prev.startsWith('blob:') && prev !== nextUrl) {
-        URL.revokeObjectURL(prev);
-      }
-      audioUrlRef.current = nextUrl;
-      setAudioUrl(nextUrl);
-      setTrackName(saved.name);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
     return () => {
       if (toastTimerRef.current) {
         window.clearTimeout(toastTimerRef.current);
       }
-      if (audioUrlRef.current && audioUrlRef.current.startsWith('blob:')) {
-        URL.revokeObjectURL(audioUrlRef.current);
-        audioUrlRef.current = null;
-      }
-      romanticMelody.stop();
     };
   }, []);
 
@@ -196,33 +181,26 @@ export default function App() {
   const navigatePage = useCallback((nextPage: GiftPageId) => {
     setActivePage(nextPage);
     setMenuOpen(false);
-    window.scrollTo({top: 0, behavior: 'smooth'});
+    window.scrollTo(0, 0);
   }, []);
 
   const handleUnlockPin = useCallback(() => {
     setStage('questions');
     setActivePage('welcome');
-    window.scrollTo({top: 0, behavior: 'smooth'});
+    window.scrollTo(0, 0);
   }, []);
 
   const handleLockApp = useCallback(() => {
     setAnswers({});
     setIsAdmin(false);
     setAdminModalOpen(false);
+    setMusicSettingsOpen(false);
     setMenuOpen(false);
     setStage('locked');
     setActivePage('welcome');
-    if (audioRef.current) {
-      audioRef.current.pause();
-      setIsPlaying(false);
-    }
-    romanticMelody.stop();
-    setMelodyPlaying(false);
-    if (document.fullscreenElement) {
-      document.exitFullscreen?.().catch(() => {});
-    }
-    window.scrollTo({top: 0, behavior: 'smooth'});
-  }, []);
+    pauseAllPlayers();
+    window.scrollTo(0, 0);
+  }, [pauseAllPlayers]);
 
   const handleAnswer = useCallback((questionId: number, choice: 'Yes' | 'No') => {
     setAnswers((prev) => ({...prev, [questionId]: choice}));
@@ -231,73 +209,38 @@ export default function App() {
 
   const handleFinishQuestions = useCallback(() => {
     setStage('fingerprint');
-    window.scrollTo({top: 0, behavior: 'smooth'});
+    window.scrollTo(0, 0);
   }, []);
 
   const handleFingerprintComplete = useCallback(() => {
-    // Request browser fullscreen safely when supported, while also showing the full-viewport animated welcome screen
-    try {
-      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-        void document.documentElement.requestFullscreen().catch(() => {});
-      }
-    } catch {
-      // Fullscreen API optional in embedded previews
-    }
-
-    // Start the Admin-saved song if available, otherwise play the built-in melody (only after fingerprint)
-    if (audioUrl && audioRef.current) {
-      romanticMelody.stop();
-      setMelodyPlaying(false);
-      audioRef.current.currentTime = 0;
-      audioRef.current
-        .play()
-        .then(() => setIsPlaying(true))
-        .catch(() => setIsPlaying(false));
-    } else {
+    if (bgEnabled) {
       const todaySpecial = getTodaySpecialDay();
-      const started = romanticMelody.start(
+      void playBackground(
         todaySpecial === 'birthday' ? 'birthday' : 'romantic',
       );
-      setMelodyPlaying(started);
     }
-
     setStage('welcomeSplash');
-    window.scrollTo({top: 0, behavior: 'smooth'});
-  }, [audioUrl]);
+    window.scrollTo(0, 0);
+  }, [bgEnabled, playBackground]);
 
   const handleEnterFromCelebration = useCallback(() => {
-    const todaySpecial = getTodaySpecialDay();
-    // Ensure music starts smoothly on tap if browser blocked autoplay during hold
-    if (audioUrl && audioRef.current && !isPlaying) {
-      audioRef.current
-        .play()
-        .then(() => setIsPlaying(true))
-        .catch(() => {});
-    } else if (!audioUrl && !romanticMelody.isPlaying()) {
-      const started = romanticMelody.start(
+    if (bgEnabled && !bgIsPlaying) {
+      const todaySpecial = getTodaySpecialDay();
+      void playBackground(
         todaySpecial === 'birthday' ? 'birthday' : 'romantic',
       );
-      setMelodyPlaying(started);
     }
     setStage('unlocked');
     setActivePage('welcome');
     showToast('Your surprise is ready, Anisha! 💞');
-    window.scrollTo({top: 0, behavior: 'smooth'});
-  }, [audioUrl, isPlaying, showToast]);
+    window.scrollTo(0, 0);
+  }, [bgEnabled, bgIsPlaying, playBackground, showToast]);
 
   const handleBackFromCelebration = useCallback(() => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      setIsPlaying(false);
-    }
-    romanticMelody.stop();
-    setMelodyPlaying(false);
-    if (document.fullscreenElement) {
-      document.exitFullscreen?.().catch(() => {});
-    }
+    pauseBackground();
     setStage('fingerprint');
-    window.scrollTo({top: 0, behavior: 'smooth'});
-  }, []);
+    window.scrollTo(0, 0);
+  }, [pauseBackground]);
 
   const openSpecialPopupForType = useCallback(
     (type: SpecialDayType) => {
@@ -328,18 +271,13 @@ export default function App() {
     setSpecialPopup(null);
     setBirthdayCelebrationOpen(true);
     setStarBurstKey((k) => k + 1);
-    if (!audioUrl && (melodyPlaying || isPlaying)) {
-      const started = romanticMelody.start('birthday');
-      setMelodyPlaying(started);
-    }
-  }, [audioUrl, isPlaying, melodyPlaying]);
+    setBackgroundTheme('birthday');
+  }, [setBackgroundTheme]);
 
   const closeBirthdayExperience = useCallback(() => {
     setBirthdayCelebrationOpen(false);
-    if (!audioUrl && melodyPlaying) {
-      romanticMelody.start('romantic');
-    }
-  }, [audioUrl, melodyPlaying]);
+    setBackgroundTheme('romantic');
+  }, [setBackgroundTheme]);
 
   // Show special day popup automatically once per session when unlocked on Feb 10 or 23rd
   useEffect(() => {
@@ -396,147 +334,6 @@ export default function App() {
     };
   }, [stage, openBirthdayExperience, openSpecialPopupForType]);
 
-  const effectiveAudioUrl = audioUrl;
-  const effectiveTrackName = trackName;
-
-  const handleSelectAudioFile = useCallback(
-    async (file: File) => {
-      if (!isAdmin) {
-        setAdminModalOpen(true);
-        showToast('Admin login required to change background music 🔐');
-        return;
-      }
-
-      // Stop built-in melody immediately within the user gesture
-      romanticMelody.stop();
-      setMelodyPlaying(false);
-
-      const cleanName = file.name.replace(/\.[^/.]+$/, '').trim() || 'Our Song';
-      const nextUrl = URL.createObjectURL(file);
-
-      const prevUrl = audioUrlRef.current;
-      if (prevUrl && prevUrl.startsWith('blob:') && prevUrl !== nextUrl) {
-        URL.revokeObjectURL(prevUrl);
-      }
-      audioUrlRef.current = nextUrl;
-
-      setAudioUrl(nextUrl);
-      setTrackName(cleanName);
-      setCurrentTime(0);
-      setDuration(0);
-
-      // Start playback synchronously inside the file-picker user gesture before awaiting storage/upload
-      const el = audioRef.current;
-      let startedPlaying = false;
-      if (el) {
-        el.pause();
-        el.src = nextUrl;
-        el.currentTime = 0;
-        el.load();
-
-        const tryPlay = () =>
-          el
-            .play()
-            .then(() => {
-              startedPlaying = true;
-              setIsPlaying(true);
-            })
-            .catch(() => {
-              // Retry once audio metadata/frames are ready if initial load interrupted play()
-              const onCanPlay = () => {
-                el.play()
-                  .then(() => {
-                    startedPlaying = true;
-                    setIsPlaying(true);
-                  })
-                  .catch(() => {
-                    setIsPlaying(false);
-                  });
-              };
-              el.addEventListener('canplay', onCanPlay, {once: true});
-            });
-
-        void tryPlay();
-      }
-
-      const {savedLocally, savedOnServer} = await saveAudioTrack(file);
-      if (savedLocally || savedOnServer) {
-        showToast(
-          startedPlaying || !el?.paused
-            ? 'Music saved permanently & playing 🎵'
-            : 'Music saved permanently — tap Play if paused 🎵',
-        );
-      } else {
-        showToast('Playing song (storage unavailable) 🎵');
-      }
-    },
-    [isAdmin, showToast],
-  );
-
-  const handleRemoveAudio = useCallback(async () => {
-    if (!isAdmin) return;
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.removeAttribute('src');
-      audioRef.current.load();
-    }
-    if (audioUrlRef.current && audioUrlRef.current.startsWith('blob:')) {
-      URL.revokeObjectURL(audioUrlRef.current);
-    }
-    audioUrlRef.current = null;
-    await clearSavedAudio();
-    setAudioUrl(null);
-    setTrackName('Play a song for us');
-    setIsPlaying(false);
-    setCurrentTime(0);
-    setDuration(0);
-    showToast('Saved background song removed 🎵');
-  }, [isAdmin, showToast]);
-
-  const handleTogglePlay = useCallback(() => {
-    if (stage !== 'unlocked' && stage !== 'welcomeSplash') return;
-    const el = audioRef.current;
-    if (!el || !effectiveAudioUrl) return;
-    romanticMelody.stop();
-    setMelodyPlaying(false);
-    if (isPlaying) {
-      el.pause();
-      setIsPlaying(false);
-    } else {
-      el.play()
-        .then(() => setIsPlaying(true))
-        .catch(() => showToast('Press play to start your music 🎵'));
-    }
-  }, [effectiveAudioUrl, isPlaying, showToast, stage]);
-
-  const handleToggleWelcomeMusic = useCallback(() => {
-    if (stage !== 'unlocked' && stage !== 'welcomeSplash') return;
-    if (effectiveAudioUrl) {
-      handleTogglePlay();
-      return;
-    }
-    if (melodyPlaying) {
-      romanticMelody.stop();
-      setMelodyPlaying(false);
-    } else {
-      const theme =
-        birthdayCelebrationOpen || getTodaySpecialDay() === 'birthday'
-          ? 'birthday'
-          : 'romantic';
-      const started = romanticMelody.start(theme);
-      setMelodyPlaying(started);
-    }
-  }, [birthdayCelebrationOpen, effectiveAudioUrl, handleTogglePlay, melodyPlaying, stage]);
-
-  const handleSeek = useCallback((nextTime: number) => {
-    if (audioRef.current) {
-      audioRef.current.currentTime = nextTime;
-    }
-    setCurrentTime(nextTime);
-  }, []);
-
-  const anyMusicPlaying = effectiveAudioUrl ? isPlaying : melodyPlaying;
-
   const allQuestionsAnswered =
     questions.length > 0 &&
     questions.every((q) => Boolean(answers[q.id]));
@@ -554,37 +351,19 @@ export default function App() {
       <MovingBubuDuduLayer />
       <FallingStars triggerKey={starBurstKey} />
 
-      {/* Persistent Audio Element */}
-      <audio
-        ref={audioRef}
-        src={effectiveAudioUrl ?? undefined}
-        loop
-        preload="auto"
-        onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
-        onTimeUpdate={() => {
-          if (audioRef.current) setCurrentTime(audioRef.current.currentTime);
-        }}
-        onLoadedMetadata={() => {
-          if (audioRef.current) setDuration(audioRef.current.duration);
-        }}
-        onEnded={() => setIsPlaying(false)}
-        className="hidden"
-      />
-
       {stage === 'locked' ? (
         <LockScreen onUnlock={handleUnlockPin} />
       ) : stage === 'welcomeSplash' ? (
         <WelcomeCelebration
-          isMusicPlaying={audioUrl ? isPlaying : melodyPlaying}
-          musicLabel={audioUrl ? trackName : 'Romantic Melody'}
-          onToggleMusic={handleToggleWelcomeMusic}
+          isMusicPlaying={bgIsPlaying}
+          musicLabel={bgTrackTitle}
+          onToggleMusic={() => void toggleBackgroundPlay()}
           onContinue={handleEnterFromCelebration}
           onBack={handleBackFromCelebration}
         />
       ) : (
         <main className="relative z-30 mx-auto max-w-[1140px] px-4 pt-5 pb-20 sm:px-7 sm:pt-6">
-          {/* Top Bar: Menu on Left, Centered App Name (never truncated on Android) */}
+          {/* Top Bar: Menu on Left, Centered App Name, Music Settings & Background Audio Toggle on Right */}
           <header className="mb-5 grid grid-cols-[auto_1fr_auto] items-center gap-2 border-b border-[#f3d4e0] pb-4 sm:gap-4">
             <div ref={menuRef} className="relative z-40 shrink-0">
               <button
@@ -637,19 +416,34 @@ export default function App() {
                       role="menuitem"
                       onClick={() => {
                         setMenuOpen(false);
-                        handleToggleWelcomeMusic();
+                        setMusicSettingsOpen(true);
                       }}
                       className="glass-menu-item flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-sm font-semibold text-[#6a2c48] hover:text-[#b8295c]"
                     >
-                      {anyMusicPlaying ? (
+                      <Settings2 className="h-4 w-4 shrink-0 text-[#c93b6b]" />
+                      <span>Music Settings</span>
+                    </button>
+                  ) : null}
+
+                  {stage === 'unlocked' ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        void toggleBackgroundPlay();
+                      }}
+                      className="glass-menu-item flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-sm font-semibold text-[#6a2c48] hover:text-[#b8295c]"
+                    >
+                      {bgIsPlaying ? (
                         <>
                           <VolumeX className="h-4 w-4 shrink-0 text-[#c93b6b]" />
-                          <span>Turn off music</span>
+                          <span>Pause background</span>
                         </>
                       ) : (
                         <>
                           <Volume2 className="h-4 w-4 shrink-0 text-[#c93b6b]" />
-                          <span>Play music</span>
+                          <span>Play background</span>
                         </>
                       )}
                     </button>
@@ -680,41 +474,57 @@ export default function App() {
               </button>
             </div>
 
-            <div className="flex w-[64px] shrink-0 justify-end sm:w-[104px]">
+            <div className="flex shrink-0 items-center justify-end gap-1.5">
               {stage === 'unlocked' ? (
-                <button
-                  type="button"
-                  onClick={handleToggleWelcomeMusic}
-                  aria-label={
-                    anyMusicPlaying
-                      ? 'Turn off background music'
-                      : 'Play background music'
-                  }
-                  title={
-                    anyMusicPlaying
-                      ? 'Tap to turn off background music'
-                      : 'Tap to play background music'
-                  }
-                  className={`glass-menu-btn inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b] sm:h-10 sm:px-3.5 sm:text-xs ${
-                    anyMusicPlaying
-                      ? 'text-[#b8295c]'
-                      : 'text-[#8f5770] hover:text-[#b8295c]'
-                  }`}
-                >
-                  {anyMusicPlaying ? (
-                    <>
-                      <Volume2 className="h-4 w-4 shrink-0" />
-                      <span className="sm:hidden">On</span>
-                      <span className="hidden sm:inline">Music On</span>
-                    </>
-                  ) : (
-                    <>
-                      <VolumeX className="h-4 w-4 shrink-0" />
-                      <span className="sm:hidden">Off</span>
-                      <span className="hidden sm:inline">Music Off</span>
-                    </>
-                  )}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setMusicSettingsOpen(true)}
+                    aria-label="Open music settings"
+                    title="Music Settings (Background & Playlist)"
+                    className={`glass-menu-btn inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b] sm:h-10 sm:w-10 ${
+                      playlistIsPlaying
+                        ? 'text-[#b8295c]'
+                        : 'text-[#7d3655] hover:text-[#b8295c]'
+                    }`}
+                  >
+                    <Settings2 className="h-4 w-4 shrink-0" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void toggleBackgroundPlay()}
+                    aria-label={
+                      bgIsPlaying
+                        ? 'Pause background music'
+                        : 'Play background music'
+                    }
+                    title={
+                      bgIsPlaying
+                        ? 'Tap to pause background music'
+                        : 'Tap to play background music'
+                    }
+                    className={`glass-menu-btn inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b] sm:h-10 sm:px-3.5 sm:text-xs ${
+                      bgIsPlaying
+                        ? 'text-[#b8295c]'
+                        : 'text-[#8f5770] hover:text-[#b8295c]'
+                    }`}
+                  >
+                    {bgIsPlaying ? (
+                      <>
+                        <Volume2 className="h-4 w-4 shrink-0" />
+                        <span className="sm:hidden">On</span>
+                        <span className="hidden sm:inline">Music On</span>
+                      </>
+                    ) : (
+                      <>
+                        <VolumeX className="h-4 w-4 shrink-0" />
+                        <span className="sm:hidden">Off</span>
+                        <span className="hidden sm:inline">Music Off</span>
+                      </>
+                    )}
+                  </button>
+                </>
               ) : null}
             </div>
           </header>
@@ -723,7 +533,7 @@ export default function App() {
           {stage === 'unlocked' ? (
             <nav
               aria-label="Gift pages"
-              className="mb-6 flex items-center gap-2 overflow-x-auto px-0.5 py-1.5 md:justify-center md:gap-4"
+              className="mb-6 flex touch-pan-x items-center gap-2 overflow-x-auto overscroll-x-contain px-0.5 py-1.5 md:justify-center md:gap-4"
             >
               <button
                 type="button"
@@ -832,7 +642,7 @@ export default function App() {
                   <MemoriesGallery
                     isAdmin={isAdmin}
                     onOpenAdmin={() => {
-                      setAdminInitialTab('controls');
+                      setAdminInitialTab('photos');
                       setAdminModalOpen(true);
                     }}
                     onToast={showToast}
@@ -844,22 +654,10 @@ export default function App() {
                 <div key="page-melody" className="animate-page-enter">
                   <MelodyPlayer
                     isAdmin={isAdmin}
-                    audioUrl={effectiveAudioUrl}
-                    trackName={effectiveTrackName}
-                    hasPublicOverride={Boolean(audioUrl)}
-                    isPlaying={isPlaying}
-                    melodyPlaying={melodyPlaying}
-                    currentTime={currentTime}
-                    duration={duration}
                     onOpenAdmin={() => {
                       setAdminInitialTab('controls');
                       setAdminModalOpen(true);
                     }}
-                    onSelectFile={(file) => void handleSelectAudioFile(file)}
-                    onClearPublicAudio={() => void handleRemoveAudio()}
-                    onTogglePlay={handleTogglePlay}
-                    onToggleAnyMusic={handleToggleWelcomeMusic}
-                    onSeek={handleSeek}
                   />
                 </div>
               ) : null}
@@ -1080,18 +878,8 @@ export default function App() {
         <BirthdayCelebration
           title={specialDaysSettings.birthdayTitle}
           message={specialDaysSettings.birthdayMessage}
-          isMusicPlaying={anyMusicPlaying}
-          onToggleMusic={() => {
-            if (effectiveAudioUrl) {
-              handleTogglePlay();
-            } else if (melodyPlaying) {
-              romanticMelody.stop();
-              setMelodyPlaying(false);
-            } else {
-              const started = romanticMelody.start('birthday');
-              setMelodyPlaying(started);
-            }
-          }}
+          isMusicPlaying={bgIsPlaying}
+          onToggleMusic={() => void toggleBackgroundPlay('birthday')}
           onClose={closeBirthdayExperience}
         />
       ) : null}
@@ -1101,9 +889,6 @@ export default function App() {
         open={adminModalOpen}
         isAdmin={isAdmin}
         initialTab={adminInitialTab}
-        trackName={trackName}
-        hasAudio={Boolean(audioUrl)}
-        isMusicPlaying={anyMusicPlaying}
         onClose={() => setAdminModalOpen(false)}
         onLoginSuccess={() => setIsAdmin(true)}
         onLogout={() => {
@@ -1111,9 +896,6 @@ export default function App() {
           showToast('Admin mode locked 🔒');
         }}
         onNavigate={navigatePage}
-        onSelectAudioFile={(file) => void handleSelectAudioFile(file)}
-        onRemoveAudio={() => void handleRemoveAudio()}
-        onToggleMusic={handleToggleWelcomeMusic}
         onHomeConfigUpdated={(nextConfig) => setHomeConfig(nextConfig)}
         onSecretGiftUpdated={(nextConfig) => setSecretGiftConfig(nextConfig)}
         onQuestionsUpdated={(nextQuestions) => {
@@ -1132,6 +914,51 @@ export default function App() {
         }}
         onToast={showToast}
       />
+
+      {/* Quick Dual-Audio Music Settings Modal */}
+      <MusicSettingsModal
+        open={musicSettingsOpen}
+        onClose={() => setMusicSettingsOpen(false)}
+        onOpenMusicPage={() => navigatePage('melody')}
+      />
+
+      {/* Browser Autoplay Prompt (shown only when playback is blocked away from the Music page) */}
+      {(stage === 'welcomeSplash' || stage === 'unlocked') &&
+      activePage !== 'melody' &&
+      (bgAutoplayBlocked || playlistAutoplayBlocked) ? (
+        <div className="animate-pop-in fixed right-4 bottom-20 z-40 flex flex-wrap items-center gap-2 rounded-2xl border border-[#eb9bbb] bg-[#fff5f9]/95 px-3.5 py-2.5 text-xs text-[#6a2c48] shadow-[0_12px_28px_rgba(184,72,117,0.18)] backdrop-blur-sm sm:right-6">
+          {bgAutoplayBlocked ? (
+            <button
+              type="button"
+              onClick={() => void playBackground()}
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-3.5 text-xs font-semibold text-white shadow-sm"
+            >
+              <Play className="h-3 w-3" />
+              <span>Tap to Start Background Music</span>
+            </button>
+          ) : null}
+          {playlistAutoplayBlocked ? (
+            <button
+              type="button"
+              onClick={() => void playPlaylist()}
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-3.5 text-xs font-semibold text-white shadow-sm"
+            >
+              <Play className="h-3 w-3" />
+              <span>Tap to Start Playlist</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => {
+              dismissBackgroundAutoplayNotice();
+              dismissPlaylistAutoplayNotice();
+            }}
+            className="cursor-pointer rounded-full border border-[#f2c8d8] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#8f5770]"
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
 
       {/* Toast Notification */}
       {toast ? (

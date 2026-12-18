@@ -1,16 +1,126 @@
 export interface StoredPhoto {
   id: number;
+  uid?: string;
   blob: Blob;
   name: string;
+  title?: string;
   caption?: string;
+  musicBlob?: Blob | null;
+  musicTitle?: string;
+  musicMimeType?: string | null;
   created: number;
+}
+
+export interface GalleryPhotoItem {
+  uid: string;
+  localId?: number;
+  name: string;
+  title: string;
+  caption: string;
+  imageUrl: string;
+  isImageBlobUrl: boolean;
+  hasMusic: boolean;
+  musicTitle: string;
+  musicUrl: string | null;
+  isMusicBlobUrl: boolean;
+  musicMimeType: string | null;
+  created: number;
+}
+
+interface ServerPhotoItem {
+  id: string;
+  title: string;
+  caption: string;
+  imageMimeType: string;
+  imageSize: number;
+  imageUrl: string;
+  hasMusic: boolean;
+  musicTitle: string;
+  musicMimeType: string | null;
+  musicSize: number;
+  musicUrl: string | null;
+  createdAt: number;
 }
 
 const DB_NAME = 'SweetheartGiftDB';
 const STORE_NAME = 'photos';
+const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
+
+export const PHOTO_LIBRARY_CHANGED_EVENT = 'sweetheart-photos-library-changed';
+
+export function notifyPhotosLibraryChanged(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(PHOTO_LIBRARY_CHANGED_EVENT));
+  }
+}
+
+const ALLOWED_IMAGE_MIME = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+]);
+const ALLOWED_IMAGE_EXT = /\.(jpe?g|png|webp)$/i;
+const ALLOWED_AUDIO_EXT = /\.(mp3|wav|ogg|m4a|aac|flac|webm|opus)$/i;
+
+export function stripFileExtension(filename: string): string {
+  return filename.replace(/\.[^/.]+$/, '').trim();
+}
+
+export function validateImageFile(file: File): string | null {
+  if (!file || file.size === 0) {
+    return 'Selected photo file is empty.';
+  }
+  if (file.size > MAX_IMAGE_BYTES) {
+    return 'Photo is too large (max 25 MB).';
+  }
+  const type = (file.type || '').toLowerCase();
+  const validType = ALLOWED_IMAGE_MIME.has(type) || ALLOWED_IMAGE_EXT.test(file.name);
+  if (!validType) {
+    return 'Unsupported image format. Please choose JPG, JPEG, PNG, or WEBP.';
+  }
+  return null;
+}
+
+export function validateAudioFile(file: File): string | null {
+  if (!file || file.size === 0) {
+    return 'Selected audio file is empty.';
+  }
+  if (file.size > MAX_AUDIO_BYTES) {
+    return 'Audio file is too large (max 50 MB).';
+  }
+  const type = (file.type || '').toLowerCase();
+  const validExt = ALLOWED_AUDIO_EXT.test(file.name);
+  const validMime = type.startsWith('audio/');
+  if (!validMime && !validExt) {
+    return 'Unsupported audio format. Please choose MP3, WAV, M4A, OGG, AAC, or FLAC.';
+  }
+  if (type && typeof document !== 'undefined') {
+    const tester = document.createElement('audio');
+    const canPlay = tester.canPlayType(type);
+    // Allow container formats browsers accept via extension even if MIME returns ''
+    if (!canPlay && !validExt) {
+      return 'This browser cannot play the selected audio format.';
+    }
+  }
+  return null;
+}
+
+export function createPhotoUid(): string {
+  return `photo_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function deriveLegacyUid(record: StoredPhoto): string {
+  return record.uid || `photo_${record.created || 0}_${record.id}`;
+}
 
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
     const request = indexedDB.open(DB_NAME, 1);
     request.onupgradeneeded = () => {
       const db = request.result;
@@ -24,23 +134,60 @@ function openDB(): Promise<IDBDatabase> {
 }
 
 export async function getPhotos(): Promise<StoredPhoto[]> {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const req = tx.objectStore(STORE_NAME).getAll();
-    req.onsuccess = () => resolve(req.result as StoredPhoto[]);
-    req.onerror = () => reject(req.error);
-  });
+  try {
+    const db = await openDB();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).getAll();
+      req.onsuccess = () => resolve((req.result as StoredPhoto[]) || []);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return [];
+  }
 }
 
-export async function addPhoto(record: Omit<StoredPhoto, 'id'>): Promise<void> {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const req = tx.objectStore(STORE_NAME).add(record);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
-  });
+export async function addPhoto(
+  record: Omit<StoredPhoto, 'id'>,
+): Promise<number | null> {
+  try {
+    const db = await openDB();
+    return await new Promise<number>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const req = tx.objectStore(STORE_NAME).add(record);
+      req.onsuccess = () => resolve(Number(req.result));
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function putLocalPhotoRecord(record: StoredPhoto): Promise<boolean> {
+  try {
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const req = tx.objectStore(STORE_NAME).put(record);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function findLocalPhoto(
+  uid: string,
+  localId?: number,
+): Promise<StoredPhoto | null> {
+  const all = await getPhotos();
+  if (localId !== undefined) {
+    const byId = all.find((p) => p.id === localId);
+    if (byId) return byId;
+  }
+  return all.find((p) => deriveLegacyUid(p) === uid) ?? null;
 }
 
 export async function updatePhotoCaption(
@@ -67,11 +214,424 @@ export async function updatePhotoCaption(
 }
 
 export async function removePhoto(id: number): Promise<void> {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const req = tx.objectStore(STORE_NAME).delete(id);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
+  try {
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const req = tx.objectStore(STORE_NAME).delete(id);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    // Ignore local DB error
+  }
+}
+
+async function uploadImageToServer(
+  uid: string,
+  blob: Blob,
+  title: string,
+  caption: string,
+  created: number,
+): Promise<boolean> {
+  try {
+    const buf = await blob.arrayBuffer();
+    const res = await fetch(`/api/photos/image/${encodeURIComponent(uid)}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': blob.type || 'image/jpeg',
+        'x-photo-mime': blob.type || 'image/jpeg',
+        'x-photo-title': encodeURIComponent(title),
+        'x-photo-caption': encodeURIComponent(caption),
+        'x-photo-created': String(created),
+      },
+      body: buf,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function uploadAudioToServer(
+  uid: string,
+  blob: Blob,
+  musicTitle: string,
+): Promise<boolean> {
+  try {
+    const buf = await blob.arrayBuffer();
+    const res = await fetch(`/api/photos/audio/${encodeURIComponent(uid)}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': blob.type || 'audio/mpeg',
+        'x-music-mime': blob.type || 'audio/mpeg',
+        'x-music-title': encodeURIComponent(musicTitle),
+      },
+      body: buf,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+function localRecordToGalleryItem(
+  rec: StoredPhoto,
+  serverOverride?: ServerPhotoItem,
+): GalleryPhotoItem {
+  const uid = deriveLegacyUid(rec);
+  const defaultTitle =
+    rec.title?.trim() || stripFileExtension(rec.name) || 'Sweet Memory';
+  const defaultCaption = rec.caption?.trim() || 'A sweet memory ♡';
+
+  const title = serverOverride?.title?.trim() || defaultTitle;
+  const caption = serverOverride?.caption?.trim() || defaultCaption;
+
+  const hasMusic = serverOverride
+    ? serverOverride.hasMusic
+    : Boolean(rec.musicBlob);
+  const musicTitle = hasMusic
+    ? serverOverride?.musicTitle?.trim() ||
+      rec.musicTitle?.trim() ||
+      'Attached Song'
+    : '';
+
+  let musicUrl: string | null = null;
+  let isMusicBlobUrl = false;
+  if (hasMusic) {
+    if (
+      rec.musicBlob &&
+      (!serverOverride ||
+        serverOverride.musicSize === 0 ||
+        rec.musicBlob.size === serverOverride.musicSize)
+    ) {
+      musicUrl = URL.createObjectURL(rec.musicBlob);
+      isMusicBlobUrl = true;
+    } else if (serverOverride?.musicUrl) {
+      musicUrl = serverOverride.musicUrl;
+      isMusicBlobUrl = false;
+    }
+  }
+
+  return {
+    uid,
+    localId: rec.id,
+    name: rec.name,
+    title,
+    caption,
+    imageUrl: URL.createObjectURL(rec.blob),
+    isImageBlobUrl: true,
+    hasMusic,
+    musicTitle,
+    musicUrl,
+    isMusicBlobUrl,
+    musicMimeType:
+      serverOverride?.musicMimeType ?? rec.musicMimeType ?? rec.musicBlob?.type ?? null,
+    created: serverOverride?.createdAt || rec.created || Date.now(),
+  };
+}
+
+export async function syncAndLoadPhotos(): Promise<GalleryPhotoItem[]> {
+  const rawLocal = await getPhotos();
+  const localRecords: StoredPhoto[] = [];
+
+  for (const rec of rawLocal) {
+    if (!rec.uid) {
+      const assigned: StoredPhoto = {...rec, uid: deriveLegacyUid(rec)};
+      void putLocalPhotoRecord(assigned);
+      localRecords.push(assigned);
+    } else {
+      localRecords.push(rec);
+    }
+  }
+
+  const localByUid = new Map<string, StoredPhoto>(
+    localRecords.map((r) => [deriveLegacyUid(r), r]),
+  );
+
+  try {
+    const res = await fetch('/api/photos', {cache: 'no-store'});
+    if (res.ok) {
+      const data = (await res.json()) as {
+        ok?: boolean;
+        photos?: ServerPhotoItem[];
+      };
+      const serverPhotos = Array.isArray(data.photos) ? data.photos : [];
+      const serverByUid = new Map<string, ServerPhotoItem>(
+        serverPhotos.map((p) => [p.id, p]),
+      );
+
+      const items: GalleryPhotoItem[] = [];
+      const handledUids = new Set<string>();
+
+      for (const sp of serverPhotos) {
+        handledUids.add(sp.id);
+        const localRec = localByUid.get(sp.id);
+        if (localRec) {
+          // Cache missing audio locally if server has music & local doesn't yet
+          if (sp.hasMusic && !localRec.musicBlob && sp.musicUrl) {
+            void fetch(sp.musicUrl)
+              .then((r) => (r.ok ? r.blob() : null))
+              .then((audioBlob) => {
+                if (!audioBlob || audioBlob.size === 0) return;
+                return putLocalPhotoRecord({
+                  ...localRec,
+                  title: sp.title,
+                  caption: sp.caption,
+                  musicBlob: audioBlob,
+                  musicTitle: sp.musicTitle,
+                  musicMimeType: sp.musicMimeType || audioBlob.type || 'audio/mpeg',
+                });
+              })
+              .catch(() => {});
+          }
+          items.push(localRecordToGalleryItem(localRec, sp));
+        } else {
+          // Server-only photo: render via streaming URLs and cache in IndexedDB in background
+          items.push({
+            uid: sp.id,
+            name: sp.title,
+            title: sp.title || 'Sweet Memory',
+            caption: sp.caption || 'A sweet memory ♡',
+            imageUrl: sp.imageUrl,
+            isImageBlobUrl: false,
+            hasMusic: sp.hasMusic,
+            musicTitle: sp.musicTitle || '',
+            musicUrl: sp.musicUrl,
+            isMusicBlobUrl: false,
+            musicMimeType: sp.musicMimeType,
+            created: sp.createdAt,
+          });
+
+          void Promise.all([
+            fetch(sp.imageUrl).then((r) => (r.ok ? r.blob() : null)),
+            sp.hasMusic && sp.musicUrl
+              ? fetch(sp.musicUrl).then((r) => (r.ok ? r.blob() : null))
+              : Promise.resolve(null),
+          ])
+            .then(([imgBlob, audBlob]) => {
+              if (!imgBlob || imgBlob.size === 0) return;
+              return addPhoto({
+                uid: sp.id,
+                blob: imgBlob,
+                name: sp.title || 'Sweet Memory',
+                title: sp.title || 'Sweet Memory',
+                caption: sp.caption || 'A sweet memory ♡',
+                musicBlob: audBlob,
+                musicTitle: sp.musicTitle || '',
+                musicMimeType: sp.musicMimeType,
+                created: sp.createdAt,
+              });
+            })
+            .catch(() => {});
+        }
+      }
+
+      // Preserve any local-only records (including legacy photos) and back-sync them to server
+      for (const lr of localRecords) {
+        const uid = deriveLegacyUid(lr);
+        if (handledUids.has(uid) || serverByUid.has(uid)) continue;
+        const item = localRecordToGalleryItem(lr);
+        items.push(item);
+
+        void (async () => {
+          const uploadedImg = await uploadImageToServer(
+            uid,
+            lr.blob,
+            item.title,
+            item.caption,
+            item.created,
+          );
+          if (uploadedImg && lr.musicBlob) {
+            await uploadAudioToServer(
+              uid,
+              lr.musicBlob,
+              item.musicTitle || 'Attached Song',
+            );
+          }
+        })();
+      }
+
+      return items.sort((a, b) => a.created - b.created);
+    }
+  } catch {
+    // Offline fallback to IndexedDB
+  }
+
+  return localRecords
+    .map((rec) => localRecordToGalleryItem(rec))
+    .sort((a, b) => a.created - b.created);
+}
+
+export async function createPhotoWithMusic(input: {
+  imageFile: File;
+  title: string;
+  caption: string;
+  musicFile?: File | null;
+  musicTitle?: string;
+}): Promise<{
+  uid: string;
+  savedLocally: boolean;
+  savedOnServer: boolean;
+}> {
+  const uid = createPhotoUid();
+  const created = Date.now();
+  const cleanTitle =
+    input.title.trim() ||
+    stripFileExtension(input.imageFile.name) ||
+    'Sweet Memory';
+  const cleanCaption = input.caption.trim() || 'A sweet memory ♡';
+  const hasMusic = Boolean(input.musicFile);
+  const cleanMusicTitle = hasMusic
+    ? input.musicTitle?.trim() ||
+      stripFileExtension(input.musicFile?.name || '') ||
+      'Our Special Song'
+    : '';
+
+  const localId = await addPhoto({
+    uid,
+    blob: input.imageFile,
+    name: input.imageFile.name,
+    title: cleanTitle,
+    caption: cleanCaption,
+    musicBlob: input.musicFile ?? null,
+    musicTitle: cleanMusicTitle,
+    musicMimeType: input.musicFile ? input.musicFile.type || 'audio/mpeg' : null,
+    created,
   });
+
+  let savedOnServer = false;
+  const imgOk = await uploadImageToServer(
+    uid,
+    input.imageFile,
+    cleanTitle,
+    cleanCaption,
+    created,
+  );
+  if (imgOk) {
+    if (input.musicFile) {
+      savedOnServer = await uploadAudioToServer(
+        uid,
+        input.musicFile,
+        cleanMusicTitle,
+      );
+    } else {
+      savedOnServer = true;
+    }
+  }
+
+  notifyPhotosLibraryChanged();
+  return {
+    uid,
+    savedLocally: localId !== null,
+    savedOnServer,
+  };
+}
+
+export async function updatePhotoWithMusic(input: {
+  uid: string;
+  localId?: number;
+  title: string;
+  caption: string;
+  musicTitle?: string;
+  newMusicFile?: File | null;
+  removeMusic?: boolean;
+}): Promise<{ok: boolean; error?: string}> {
+  const cleanTitle = input.title.trim() || 'Sweet Memory';
+  const cleanCaption = input.caption.trim() || 'A sweet memory ♡';
+
+  const existingLocal = await findLocalPhoto(input.uid, input.localId);
+  if (existingLocal) {
+    const nextMusicBlob = input.removeMusic
+      ? null
+      : input.newMusicFile !== undefined
+        ? input.newMusicFile
+        : (existingLocal.musicBlob ?? null);
+
+    const nextMusicTitle = input.removeMusic
+      ? ''
+      : input.newMusicFile
+        ? input.musicTitle?.trim() ||
+          stripFileExtension(input.newMusicFile.name) ||
+          'Our Special Song'
+        : nextMusicBlob
+          ? input.musicTitle?.trim() || existingLocal.musicTitle || 'Attached Song'
+          : '';
+
+    const nextMusicMimeType = input.removeMusic
+      ? null
+      : input.newMusicFile
+        ? input.newMusicFile.type || 'audio/mpeg'
+        : existingLocal.musicMimeType ?? null;
+
+    await putLocalPhotoRecord({
+      ...existingLocal,
+      uid: input.uid,
+      title: cleanTitle,
+      caption: cleanCaption,
+      musicBlob: nextMusicBlob,
+      musicTitle: nextMusicTitle,
+      musicMimeType: nextMusicMimeType,
+    });
+  }
+
+  // Sync changes to server
+  try {
+    if (input.newMusicFile) {
+      const songTitle =
+        input.musicTitle?.trim() ||
+        stripFileExtension(input.newMusicFile.name) ||
+        'Our Special Song';
+      const audioOk = await uploadAudioToServer(
+        input.uid,
+        input.newMusicFile,
+        songTitle,
+      );
+      if (!audioOk) {
+        return {
+          ok: existingLocal !== null,
+          error: existingLocal
+            ? undefined
+            : 'Failed to upload replacement song to server.',
+        };
+      }
+    } else if (input.removeMusic) {
+      await fetch(`/api/photos/audio/${encodeURIComponent(input.uid)}`, {
+        method: 'DELETE',
+      });
+    }
+
+    await fetch(`/api/photos/${encodeURIComponent(input.uid)}`, {
+      method: 'PATCH',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        title: cleanTitle,
+        caption: cleanCaption,
+        ...(input.musicTitle !== undefined ? {musicTitle: input.musicTitle} : {}),
+      }),
+    });
+    notifyPhotosLibraryChanged();
+    return {ok: true};
+  } catch {
+    notifyPhotosLibraryChanged();
+    return {ok: existingLocal !== null};
+  }
+}
+
+export async function deletePhotoRecord(
+  uid: string,
+  localId?: number,
+): Promise<void> {
+  const localRec = await findLocalPhoto(uid, localId);
+  if (localRec) {
+    await removePhoto(localRec.id);
+  }
+  try {
+    await fetch(`/api/photos/${encodeURIComponent(uid)}`, {
+      method: 'DELETE',
+    });
+  } catch {
+    // Ignore offline error
+  }
+  notifyPhotosLibraryChanged();
 }

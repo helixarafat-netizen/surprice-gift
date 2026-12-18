@@ -18,31 +18,233 @@ const DATA_DIR = path.join(ROOT_DIR, '.data');
 const STORE_PATH = path.join(DATA_DIR, 'push-store.json');
 const AUDIO_META_PATH = path.join(DATA_DIR, 'background-audio.json');
 const AUDIO_FILE_PATH = path.join(DATA_DIR, 'background-audio.bin');
+const AUDIO_LIBRARY_PATH = path.join(DATA_DIR, 'audio-library.json');
+const AUDIO_TRACKS_DIR = path.join(DATA_DIR, 'audio-tracks');
+const WELCOME_AUDIO_LIBRARY_PATH = path.join(
+  DATA_DIR,
+  'welcome-audio-library.json',
+);
+const WELCOME_AUDIO_TRACKS_DIR = path.join(DATA_DIR, 'welcome-audio-tracks');
+const PHOTO_LIBRARY_PATH = path.join(DATA_DIR, 'photo-library.json');
+const PHOTO_FILES_DIR = path.join(DATA_DIR, 'photo-files');
+const PHOTO_AUDIO_DIR = path.join(DATA_DIR, 'photo-audio-files');
 
-interface StoredAudioMeta {
+type AudioScope = 'music' | 'welcome';
+
+function resolveAudioScope(raw: unknown): AudioScope {
+  return raw === 'welcome' ? 'welcome' : 'music';
+}
+
+function getScopePaths(scope: AudioScope) {
+  return scope === 'welcome'
+    ? {
+        libraryPath: WELCOME_AUDIO_LIBRARY_PATH,
+        tracksDir: WELCOME_AUDIO_TRACKS_DIR,
+      }
+    : {
+        libraryPath: AUDIO_LIBRARY_PATH,
+        tracksDir: AUDIO_TRACKS_DIR,
+      };
+}
+
+interface StoredAudioTrackMeta {
+  id: string;
   name: string;
   mimeType: string;
   size: number;
-  updatedAt: number;
+  createdAt: number;
 }
 
-function readAudioMeta(): StoredAudioMeta | null {
+interface AudioLibraryStore {
+  activeTrackId: string | null;
+  tracks: StoredAudioTrackMeta[];
+}
+
+interface StoredPhotoServerMeta {
+  id: string;
+  title: string;
+  caption: string;
+  imageMimeType: string;
+  imageSize: number;
+  hasMusic: boolean;
+  musicTitle: string;
+  musicMimeType: string | null;
+  musicSize: number;
+  createdAt: number;
+}
+
+interface PhotoLibraryStore {
+  photos: StoredPhotoServerMeta[];
+}
+
+function ensureAudioDirs(): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, {recursive: true});
+  }
+  if (!fs.existsSync(AUDIO_TRACKS_DIR)) {
+    fs.mkdirSync(AUDIO_TRACKS_DIR, {recursive: true});
+  }
+  if (!fs.existsSync(WELCOME_AUDIO_TRACKS_DIR)) {
+    fs.mkdirSync(WELCOME_AUDIO_TRACKS_DIR, {recursive: true});
+  }
+  if (!fs.existsSync(PHOTO_FILES_DIR)) {
+    fs.mkdirSync(PHOTO_FILES_DIR, {recursive: true});
+  }
+  if (!fs.existsSync(PHOTO_AUDIO_DIR)) {
+    fs.mkdirSync(PHOTO_AUDIO_DIR, {recursive: true});
+  }
+}
+
+function readPhotoLibrary(): PhotoLibraryStore {
+  ensureAudioDirs();
+  if (!fs.existsSync(PHOTO_LIBRARY_PATH)) {
+    return {photos: []};
+  }
   try {
-    if (!fs.existsSync(AUDIO_META_PATH) || !fs.existsSync(AUDIO_FILE_PATH)) {
-      return null;
-    }
-    const raw = fs.readFileSync(AUDIO_META_PATH, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<StoredAudioMeta>;
-    if (!parsed.name || !parsed.updatedAt) return null;
+    const raw = fs.readFileSync(PHOTO_LIBRARY_PATH, 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<PhotoLibraryStore>;
+    const validPhotos = Array.isArray(parsed.photos)
+      ? parsed.photos.filter(
+          (p) =>
+            p &&
+            typeof p.id === 'string' &&
+            /^[a-zA-Z0-9_-]{1,80}$/.test(p.id) &&
+            fs.existsSync(path.join(PHOTO_FILES_DIR, `${p.id}.bin`)),
+        )
+      : [];
     return {
-      name: parsed.name,
-      mimeType: parsed.mimeType || 'audio/mpeg',
-      size: typeof parsed.size === 'number' ? parsed.size : 0,
-      updatedAt: parsed.updatedAt,
+      photos: validPhotos.map((p) => {
+        const audioExists =
+          Boolean(p.hasMusic) &&
+          fs.existsSync(path.join(PHOTO_AUDIO_DIR, `${p.id}.bin`));
+        return {
+          ...p,
+          hasMusic: audioExists,
+          musicTitle: audioExists ? p.musicTitle || 'Attached Song' : '',
+          musicMimeType: audioExists ? p.musicMimeType || 'audio/mpeg' : null,
+          musicSize: audioExists ? Number(p.musicSize || 0) : 0,
+        };
+      }),
     };
   } catch {
-    return null;
+    return {photos: []};
   }
+}
+
+function savePhotoLibrary(lib: PhotoLibraryStore): void {
+  ensureAudioDirs();
+  fs.writeFileSync(PHOTO_LIBRARY_PATH, JSON.stringify(lib, null, 2), 'utf-8');
+}
+
+function serializeServerPhoto(meta: StoredPhotoServerMeta) {
+  return {
+    ...meta,
+    imageUrl: `/api/photos/image/${encodeURIComponent(meta.id)}`,
+    musicUrl: meta.hasMusic
+      ? `/api/photos/audio/${encodeURIComponent(meta.id)}`
+      : null,
+  };
+}
+
+function decodeHeaderValue(raw: string | undefined, fallback: string): string {
+  if (!raw) return fallback;
+  try {
+    return decodeURIComponent(raw).trim() || fallback;
+  } catch {
+    return raw.trim() || fallback;
+  }
+}
+
+function readAudioLibrary(scope: AudioScope = 'music'): AudioLibraryStore {
+  ensureAudioDirs();
+  const {libraryPath, tracksDir} = getScopePaths(scope);
+  let lib: AudioLibraryStore = {activeTrackId: null, tracks: []};
+
+  if (fs.existsSync(libraryPath)) {
+    try {
+      const raw = fs.readFileSync(libraryPath, 'utf-8');
+      const parsed = JSON.parse(raw) as Partial<AudioLibraryStore>;
+      const validTracks = Array.isArray(parsed.tracks)
+        ? parsed.tracks.filter(
+            (t) =>
+              t &&
+              typeof t.id === 'string' &&
+              /^[a-zA-Z0-9_-]{1,80}$/.test(t.id) &&
+              fs.existsSync(path.join(tracksDir, `${t.id}.bin`)),
+          )
+        : [];
+      const activeExists =
+        typeof parsed.activeTrackId === 'string' &&
+        validTracks.some((t) => t.id === parsed.activeTrackId);
+      lib = {
+        activeTrackId:
+          parsed.activeTrackId === null
+            ? null
+            : activeExists
+              ? (parsed.activeTrackId ?? null)
+              : (validTracks[0]?.id ?? null),
+        tracks: validTracks,
+      };
+    } catch {
+      lib = {activeTrackId: null, tracks: []};
+    }
+  }
+
+  // Migrate legacy single-track background-audio into music library if empty
+  if (
+    scope === 'music' &&
+    lib.tracks.length === 0 &&
+    fs.existsSync(AUDIO_META_PATH) &&
+    fs.existsSync(AUDIO_FILE_PATH)
+  ) {
+    try {
+      const legacy = JSON.parse(
+        fs.readFileSync(AUDIO_META_PATH, 'utf-8'),
+      ) as Partial<{
+        name: string;
+        mimeType: string;
+        size: number;
+        updatedAt: number;
+      }>;
+      if (legacy.name) {
+        const id = `track_${legacy.updatedAt || Date.now()}`;
+        const dest = path.join(tracksDir, `${id}.bin`);
+        fs.copyFileSync(AUDIO_FILE_PATH, dest);
+        lib = {
+          activeTrackId: id,
+          tracks: [
+            {
+              id,
+              name: legacy.name,
+              mimeType: legacy.mimeType || 'audio/mpeg',
+              size: typeof legacy.size === 'number' ? legacy.size : 0,
+              createdAt: legacy.updatedAt || Date.now(),
+            },
+          ],
+        };
+        saveAudioLibrary(lib, scope);
+      }
+    } catch {
+      // Ignore legacy migration errors
+    }
+  }
+
+  return lib;
+}
+
+function saveAudioLibrary(
+  lib: AudioLibraryStore,
+  scope: AudioScope = 'music',
+): void {
+  ensureAudioDirs();
+  const {libraryPath} = getScopePaths(scope);
+  fs.writeFileSync(libraryPath, JSON.stringify(lib, null, 2), 'utf-8');
+}
+
+function buildTrackUrl(id: string, scope: AudioScope): string {
+  return scope === 'welcome'
+    ? `/api/audio/file/${id}?scope=welcome`
+    : `/api/audio/file/${id}`;
 }
 
 interface SchedulerSettings {
@@ -481,32 +683,53 @@ async function startServer() {
     res.json({ok: true, sentCount: 0});
   });
 
-  app.get('/api/audio', (_req: Request, res: Response) => {
-    const meta = readAudioMeta();
-    if (!meta) {
-      res.json({ok: true, hasAudio: false});
-      return;
-    }
+  app.get('/api/audio', (req: Request, res: Response) => {
+    const scope = resolveAudioScope(req.query.scope);
+    const lib = readAudioLibrary(scope);
+    const tracks = lib.tracks.map((t) => ({
+      ...t,
+      url: buildTrackUrl(t.id, scope),
+    }));
+    const active = tracks.find((t) => t.id === lib.activeTrackId) ?? null;
+
     res.json({
       ok: true,
-      hasAudio: true,
-      name: meta.name,
-      mimeType: meta.mimeType,
-      size: meta.size,
-      updatedAt: meta.updatedAt,
-      url: `/api/audio/file?v=${meta.updatedAt}`,
+      scope,
+      hasAudio: tracks.length > 0,
+      activeTrackId: lib.activeTrackId,
+      tracks,
+      ...(active
+        ? {
+            name: active.name,
+            mimeType: active.mimeType,
+            size: active.size,
+            updatedAt: active.createdAt,
+            url: active.url,
+          }
+        : {}),
     });
   });
 
-  app.get('/api/audio/file', (_req: Request, res: Response) => {
-    const meta = readAudioMeta();
-    if (!meta || !fs.existsSync(AUDIO_FILE_PATH)) {
-      res.status(404).json({ok: false, error: 'No saved audio file.'});
+  app.get('/api/audio/file/:id', (req: Request, res: Response) => {
+    const rawId = req.params.id;
+    const id = Array.isArray(rawId) ? rawId[0] : rawId;
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
+      res.status(400).json({ok: false, error: 'Invalid track ID.'});
+      return;
+    }
+
+    const scope = resolveAudioScope(req.query.scope);
+    const {tracksDir} = getScopePaths(scope);
+    const lib = readAudioLibrary(scope);
+    const meta = lib.tracks.find((t) => t.id === id);
+    const filePath = path.join(tracksDir, `${id}.bin`);
+    if (!meta || !fs.existsSync(filePath)) {
+      res.status(404).json({ok: false, error: 'Audio track not found.'});
       return;
     }
     res.setHeader('Content-Type', meta.mimeType || 'audio/mpeg');
-    res.setHeader('Cache-Control', 'no-store');
-    res.sendFile(AUDIO_FILE_PATH);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.sendFile(filePath);
   });
 
   app.post(
@@ -519,9 +742,12 @@ async function startServer() {
         return;
       }
 
-      if (!fs.existsSync(DATA_DIR)) {
-        fs.mkdirSync(DATA_DIR, {recursive: true});
-      }
+      const scope = resolveAudioScope(
+        req.header('x-audio-scope') || req.query.scope,
+      );
+      ensureAudioDirs();
+      const {tracksDir} = getScopePaths(scope);
+      const lib = readAudioLibrary(scope);
 
       const rawNameHeader = req.header('x-audio-name') || '';
       let decodedName = 'Our Song';
@@ -537,33 +763,391 @@ async function startServer() {
         (req.header('x-audio-type') || req.header('content-type') || '').trim() ||
         'audio/mpeg';
 
-      const meta: StoredAudioMeta = {
+      const requestedId = (req.header('x-audio-id') || '').trim();
+      const id =
+        requestedId && /^[a-zA-Z0-9_-]{1,80}$/.test(requestedId)
+          ? requestedId
+          : `track_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+      const createdAt = Date.now();
+      const trackMeta: StoredAudioTrackMeta = {
+        id,
         name: decodedName.slice(0, 120),
         mimeType,
         size: bodyBuffer.length,
-        updatedAt: Date.now(),
+        createdAt,
       };
 
-      fs.writeFileSync(AUDIO_FILE_PATH, bodyBuffer);
-      fs.writeFileSync(AUDIO_META_PATH, JSON.stringify(meta, null, 2), 'utf-8');
+      const filePath = path.join(tracksDir, `${id}.bin`);
+      fs.writeFileSync(filePath, bodyBuffer);
+
+      const existingIdx = lib.tracks.findIndex((t) => t.id === id);
+      if (existingIdx >= 0) {
+        lib.tracks[existingIdx] = trackMeta;
+      } else {
+        lib.tracks.push(trackMeta);
+      }
+      lib.activeTrackId = id;
+      saveAudioLibrary(lib, scope);
+
+      const tracks = lib.tracks.map((t) => ({
+        ...t,
+        url: buildTrackUrl(t.id, scope),
+      }));
 
       res.json({
         ok: true,
+        scope,
         hasAudio: true,
-        ...meta,
-        url: `/api/audio/file?v=${meta.updatedAt}`,
+        track: {...trackMeta, url: buildTrackUrl(id, scope)},
+        activeTrackId: lib.activeTrackId,
+        tracks,
       });
     },
   );
 
-  app.delete('/api/audio', (_req: Request, res: Response) => {
+  app.post('/api/audio/active', (req: Request, res: Response) => {
+    const {trackId, scope: bodyScope} = req.body as {
+      trackId?: string | null;
+      scope?: AudioScope;
+    };
+    const scope = resolveAudioScope(bodyScope || req.query.scope);
+    const lib = readAudioLibrary(scope);
+    if (trackId === null || trackId === undefined || trackId === '') {
+      lib.activeTrackId = null;
+    } else if (
+      typeof trackId === 'string' &&
+      lib.tracks.some((t) => t.id === trackId)
+    ) {
+      lib.activeTrackId = trackId;
+    } else {
+      res.status(404).json({ok: false, error: 'Track not found.'});
+      return;
+    }
+    saveAudioLibrary(lib, scope);
+    res.json({ok: true, scope, activeTrackId: lib.activeTrackId});
+  });
+
+  app.delete('/api/audio/:id', (req: Request, res: Response) => {
+    const rawId = req.params.id;
+    const id = Array.isArray(rawId) ? rawId[0] : rawId;
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
+      res.status(400).json({ok: false, error: 'Invalid track ID.'});
+      return;
+    }
+
+    const scope = resolveAudioScope(req.query.scope);
+    const {tracksDir} = getScopePaths(scope);
+    const lib = readAudioLibrary(scope);
+    lib.tracks = lib.tracks.filter((t) => t.id !== id);
+    const filePath = path.join(tracksDir, `${id}.bin`);
     try {
-      if (fs.existsSync(AUDIO_FILE_PATH)) fs.unlinkSync(AUDIO_FILE_PATH);
-      if (fs.existsSync(AUDIO_META_PATH)) fs.unlinkSync(AUDIO_META_PATH);
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
     } catch {
       // Ignore cleanup errors
     }
-    res.json({ok: true, hasAudio: false});
+
+    if (lib.activeTrackId === id) {
+      lib.activeTrackId = lib.tracks[0]?.id ?? null;
+    }
+    saveAudioLibrary(lib, scope);
+    res.json({
+      ok: true,
+      scope,
+      activeTrackId: lib.activeTrackId,
+      tracks: lib.tracks.map((t) => ({...t, url: buildTrackUrl(t.id, scope)})),
+    });
+  });
+
+  app.delete('/api/audio', (req: Request, res: Response) => {
+    const scope = resolveAudioScope(req.query.scope);
+    const {tracksDir} = getScopePaths(scope);
+    const lib = readAudioLibrary(scope);
+    for (const t of lib.tracks) {
+      const filePath = path.join(tracksDir, `${t.id}.bin`);
+      try {
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      } catch {
+        // Ignore
+      }
+    }
+    saveAudioLibrary({activeTrackId: null, tracks: []}, scope);
+    res.json({ok: true, scope, hasAudio: false, activeTrackId: null, tracks: []});
+  });
+
+  // ==================== PHOTO WITH MUSIC API ====================
+  app.get('/api/photos', (_req: Request, res: Response) => {
+    const lib = readPhotoLibrary();
+    res.json({
+      ok: true,
+      photos: lib.photos.map(serializeServerPhoto),
+    });
+  });
+
+  app.get('/api/photos/image/:id', (req: Request, res: Response) => {
+    const rawId = req.params.id;
+    const id = Array.isArray(rawId) ? rawId[0] : rawId;
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
+      res.status(400).json({ok: false, error: 'Invalid photo ID.'});
+      return;
+    }
+    const lib = readPhotoLibrary();
+    const meta = lib.photos.find((p) => p.id === id);
+    const filePath = path.join(PHOTO_FILES_DIR, `${id}.bin`);
+    if (!meta || !fs.existsSync(filePath)) {
+      res.status(404).json({ok: false, error: 'Photo not found.'});
+      return;
+    }
+    res.setHeader('Content-Type', meta.imageMimeType || 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.sendFile(filePath);
+  });
+
+  app.get('/api/photos/audio/:id', (req: Request, res: Response) => {
+    const rawId = req.params.id;
+    const id = Array.isArray(rawId) ? rawId[0] : rawId;
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
+      res.status(400).json({ok: false, error: 'Invalid photo ID.'});
+      return;
+    }
+    const lib = readPhotoLibrary();
+    const meta = lib.photos.find((p) => p.id === id);
+    const filePath = path.join(PHOTO_AUDIO_DIR, `${id}.bin`);
+    if (!meta || !meta.hasMusic || !fs.existsSync(filePath)) {
+      res.status(404).json({ok: false, error: 'Attached photo song not found.'});
+      return;
+    }
+    res.setHeader('Content-Type', meta.musicMimeType || 'audio/mpeg');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.sendFile(filePath);
+  });
+
+  app.post(
+    '/api/photos/image/:id',
+    express.raw({type: '*/*', limit: '25mb'}),
+    (req: Request, res: Response) => {
+      const rawId = req.params.id;
+      const id = Array.isArray(rawId) ? rawId[0] : rawId;
+      if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
+        res.status(400).json({ok: false, error: 'Invalid photo ID.'});
+        return;
+      }
+
+      const bodyBuffer = Buffer.isBuffer(req.body) ? req.body : null;
+      if (!bodyBuffer || bodyBuffer.length === 0) {
+        res.status(400).json({ok: false, error: 'Empty image upload.'});
+        return;
+      }
+
+      ensureAudioDirs();
+      const lib = readPhotoLibrary();
+      const existingIdx = lib.photos.findIndex((p) => p.id === id);
+      const existing = existingIdx >= 0 ? lib.photos[existingIdx] : null;
+
+      const title = decodeHeaderValue(
+        req.header('x-photo-title'),
+        existing?.title || 'Sweet Memory',
+      ).slice(0, 120);
+      const caption = decodeHeaderValue(
+        req.header('x-photo-caption'),
+        existing?.caption || 'A sweet memory ♡',
+      ).slice(0, 500);
+      const imageMimeType =
+        (
+          req.header('x-photo-mime') ||
+          req.header('content-type') ||
+          ''
+        ).trim() || 'image/jpeg';
+      const createdRaw = Number(req.header('x-photo-created'));
+      const createdAt =
+        Number.isFinite(createdRaw) && createdRaw > 0
+          ? createdRaw
+          : existing?.createdAt || Date.now();
+
+      const filePath = path.join(PHOTO_FILES_DIR, `${id}.bin`);
+      fs.writeFileSync(filePath, bodyBuffer);
+
+      const nextMeta: StoredPhotoServerMeta = {
+        id,
+        title,
+        caption,
+        imageMimeType,
+        imageSize: bodyBuffer.length,
+        hasMusic: existing?.hasMusic ?? false,
+        musicTitle: existing?.musicTitle ?? '',
+        musicMimeType: existing?.musicMimeType ?? null,
+        musicSize: existing?.musicSize ?? 0,
+        createdAt,
+      };
+
+      if (existingIdx >= 0) {
+        lib.photos[existingIdx] = nextMeta;
+      } else {
+        lib.photos.push(nextMeta);
+      }
+      savePhotoLibrary(lib);
+
+      res.json({
+        ok: true,
+        photo: serializeServerPhoto(nextMeta),
+      });
+    },
+  );
+
+  app.post(
+    '/api/photos/audio/:id',
+    express.raw({type: '*/*', limit: '50mb'}),
+    (req: Request, res: Response) => {
+      const rawId = req.params.id;
+      const id = Array.isArray(rawId) ? rawId[0] : rawId;
+      if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
+        res.status(400).json({ok: false, error: 'Invalid photo ID.'});
+        return;
+      }
+
+      const bodyBuffer = Buffer.isBuffer(req.body) ? req.body : null;
+      if (!bodyBuffer || bodyBuffer.length === 0) {
+        res.status(400).json({ok: false, error: 'Empty audio upload.'});
+        return;
+      }
+
+      const lib = readPhotoLibrary();
+      const idx = lib.photos.findIndex((p) => p.id === id);
+      if (idx < 0) {
+        res.status(404).json({ok: false, error: 'Photo record not found.'});
+        return;
+      }
+
+      const musicTitle = decodeHeaderValue(
+        req.header('x-music-title'),
+        'Our Special Song',
+      )
+        .replace(/\.[^/.]+$/, '')
+        .slice(0, 120);
+      const musicMimeType =
+        (
+          req.header('x-music-mime') ||
+          req.header('content-type') ||
+          ''
+        ).trim() || 'audio/mpeg';
+
+      ensureAudioDirs();
+      const filePath = path.join(PHOTO_AUDIO_DIR, `${id}.bin`);
+      fs.writeFileSync(filePath, bodyBuffer);
+
+      lib.photos[idx] = {
+        ...lib.photos[idx],
+        hasMusic: true,
+        musicTitle: musicTitle || 'Our Special Song',
+        musicMimeType,
+        musicSize: bodyBuffer.length,
+      };
+      savePhotoLibrary(lib);
+
+      res.json({
+        ok: true,
+        photo: serializeServerPhoto(lib.photos[idx]),
+      });
+    },
+  );
+
+  app.patch('/api/photos/:id', (req: Request, res: Response) => {
+    const rawId = req.params.id;
+    const id = Array.isArray(rawId) ? rawId[0] : rawId;
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
+      res.status(400).json({ok: false, error: 'Invalid photo ID.'});
+      return;
+    }
+
+    const lib = readPhotoLibrary();
+    const idx = lib.photos.findIndex((p) => p.id === id);
+    if (idx < 0) {
+      res.status(404).json({ok: false, error: 'Photo not found.'});
+      return;
+    }
+
+    const body = req.body as {
+      title?: string;
+      caption?: string;
+      musicTitle?: string;
+    };
+    const existing = lib.photos[idx];
+    lib.photos[idx] = {
+      ...existing,
+      title:
+        typeof body.title === 'string'
+          ? body.title.trim().slice(0, 120) || existing.title
+          : existing.title,
+      caption:
+        typeof body.caption === 'string'
+          ? body.caption.trim().slice(0, 500) || 'A sweet memory ♡'
+          : existing.caption,
+      musicTitle:
+        typeof body.musicTitle === 'string' && existing.hasMusic
+          ? body.musicTitle.trim().slice(0, 120) || existing.musicTitle
+          : existing.musicTitle,
+    };
+    savePhotoLibrary(lib);
+
+    res.json({ok: true, photo: serializeServerPhoto(lib.photos[idx])});
+  });
+
+  app.delete('/api/photos/audio/:id', (req: Request, res: Response) => {
+    const rawId = req.params.id;
+    const id = Array.isArray(rawId) ? rawId[0] : rawId;
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
+      res.status(400).json({ok: false, error: 'Invalid photo ID.'});
+      return;
+    }
+
+    const lib = readPhotoLibrary();
+    const idx = lib.photos.findIndex((p) => p.id === id);
+    const audioPath = path.join(PHOTO_AUDIO_DIR, `${id}.bin`);
+    try {
+      if (fs.existsSync(audioPath)) fs.unlinkSync(audioPath);
+    } catch {
+      // Ignore cleanup errors
+    }
+
+    if (idx >= 0) {
+      lib.photos[idx] = {
+        ...lib.photos[idx],
+        hasMusic: false,
+        musicTitle: '',
+        musicMimeType: null,
+        musicSize: 0,
+      };
+      savePhotoLibrary(lib);
+      res.json({ok: true, photo: serializeServerPhoto(lib.photos[idx])});
+      return;
+    }
+    res.json({ok: true});
+  });
+
+  app.delete('/api/photos/:id', (req: Request, res: Response) => {
+    const rawId = req.params.id;
+    const id = Array.isArray(rawId) ? rawId[0] : rawId;
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {
+      res.status(400).json({ok: false, error: 'Invalid photo ID.'});
+      return;
+    }
+
+    const lib = readPhotoLibrary();
+    lib.photos = lib.photos.filter((p) => p.id !== id);
+    savePhotoLibrary(lib);
+
+    for (const filePath of [
+      path.join(PHOTO_FILES_DIR, `${id}.bin`),
+      path.join(PHOTO_AUDIO_DIR, `${id}.bin`),
+    ]) {
+      try {
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+
+    res.json({ok: true});
   });
 
   if (process.env.NODE_ENV === 'production') {
