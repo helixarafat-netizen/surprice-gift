@@ -42,7 +42,11 @@ import {
   QuestionItem,
   SecretGiftConfig,
 } from './utils/adminAuth';
-import {clearSavedAudio, getSavedAudio, saveAudioTrack} from './utils/audioDb';
+import {
+  clearSavedAudio,
+  saveAudioTrack,
+  syncAndLoadSavedAudio,
+} from './utils/audioDb';
 import {
   getDhakaNow,
   getMonthlyAnniversaryWish,
@@ -113,12 +117,11 @@ export default function App() {
   } | null>(null);
   const [birthdayCelebrationOpen, setBirthdayCelebrationOpen] = useState(false);
 
-  // Persistent background audio state (Admin-only saved song) + session-only public music state
+  // Persistent background audio state (Admin-uploaded song saved on server + IndexedDB)
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [trackName, setTrackName] = useState<string>('Play a song for us');
-  const [publicAudioUrl, setPublicAudioUrl] = useState<string | null>(null);
-  const [publicTrackName, setPublicTrackName] = useState<string>('');
   const [isPlaying, setIsPlaying] = useState(false);
   const [melodyPlaying, setMelodyPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -134,17 +137,24 @@ export default function App() {
     }, 2400);
   }, []);
 
-  // Load saved admin song & register Service Worker on initial boot
+  // Load permanently saved song (server + IndexedDB) & register Service Worker on initial boot
   useEffect(() => {
     let active = true;
     void registerAppServiceWorker();
-    void getSavedAudio().then((saved) => {
+    void syncAndLoadSavedAudio().then((saved) => {
       if (!active || !saved) return;
-      const url = URL.createObjectURL(saved.blob);
-      setAudioUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return url;
-      });
+      const nextUrl =
+        saved.blob.size > 0
+          ? URL.createObjectURL(saved.blob)
+          : saved.url || null;
+      if (!nextUrl) return;
+
+      const prev = audioUrlRef.current;
+      if (prev && prev.startsWith('blob:') && prev !== nextUrl) {
+        URL.revokeObjectURL(prev);
+      }
+      audioUrlRef.current = nextUrl;
+      setAudioUrl(nextUrl);
       setTrackName(saved.name);
     });
     return () => {
@@ -157,15 +167,13 @@ export default function App() {
       if (toastTimerRef.current) {
         window.clearTimeout(toastTimerRef.current);
       }
-      if (audioUrl) {
-        URL.revokeObjectURL(audioUrl);
-      }
-      if (publicAudioUrl) {
-        URL.revokeObjectURL(publicAudioUrl);
+      if (audioUrlRef.current && audioUrlRef.current.startsWith('blob:')) {
+        URL.revokeObjectURL(audioUrlRef.current);
+        audioUrlRef.current = null;
       }
       romanticMelody.stop();
     };
-  }, [audioUrl, publicAudioUrl]);
+  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -208,18 +216,13 @@ export default function App() {
       audioRef.current.pause();
       setIsPlaying(false);
     }
-    if (publicAudioUrl) {
-      URL.revokeObjectURL(publicAudioUrl);
-      setPublicAudioUrl(null);
-      setPublicTrackName('');
-    }
     romanticMelody.stop();
     setMelodyPlaying(false);
     if (document.fullscreenElement) {
       document.exitFullscreen?.().catch(() => {});
     }
     window.scrollTo({top: 0, behavior: 'smooth'});
-  }, [publicAudioUrl]);
+  }, []);
 
   const handleAnswer = useCallback((questionId: number, choice: 'Yes' | 'No') => {
     setAnswers((prev) => ({...prev, [questionId]: choice}));
@@ -325,20 +328,18 @@ export default function App() {
     setSpecialPopup(null);
     setBirthdayCelebrationOpen(true);
     setStarBurstKey((k) => k + 1);
-    const hasCustomAudio = Boolean(publicAudioUrl ?? audioUrl);
-    if (!hasCustomAudio && (melodyPlaying || isPlaying)) {
+    if (!audioUrl && (melodyPlaying || isPlaying)) {
       const started = romanticMelody.start('birthday');
       setMelodyPlaying(started);
     }
-  }, [audioUrl, isPlaying, melodyPlaying, publicAudioUrl]);
+  }, [audioUrl, isPlaying, melodyPlaying]);
 
   const closeBirthdayExperience = useCallback(() => {
     setBirthdayCelebrationOpen(false);
-    const hasCustomAudio = Boolean(publicAudioUrl ?? audioUrl);
-    if (!hasCustomAudio && melodyPlaying) {
+    if (!audioUrl && melodyPlaying) {
       romanticMelody.start('romantic');
     }
-  }, [audioUrl, melodyPlaying, publicAudioUrl]);
+  }, [audioUrl, melodyPlaying]);
 
   // Show special day popup automatically once per session when unlocked on Feb 10 or 23rd
   useEffect(() => {
@@ -395,8 +396,8 @@ export default function App() {
     };
   }, [stage, openBirthdayExperience, openSpecialPopupForType]);
 
-  const effectiveAudioUrl = publicAudioUrl ?? audioUrl;
-  const effectiveTrackName = publicAudioUrl ? publicTrackName : trackName;
+  const effectiveAudioUrl = audioUrl;
+  const effectiveTrackName = trackName;
 
   const handleSelectAudioFile = useCallback(
     async (file: File) => {
@@ -405,96 +406,84 @@ export default function App() {
         showToast('Admin login required to change background music 🔐');
         return;
       }
+
+      // Stop built-in melody immediately within the user gesture
       romanticMelody.stop();
       setMelodyPlaying(false);
-      if (publicAudioUrl) {
-        URL.revokeObjectURL(publicAudioUrl);
-        setPublicAudioUrl(null);
-        setPublicTrackName('');
-      }
-      const saved = await saveAudioTrack(file);
-      if (audioUrl) URL.revokeObjectURL(audioUrl);
-      const nextUrl = URL.createObjectURL(saved.blob);
-      setAudioUrl(nextUrl);
-      setTrackName(saved.name);
-      setCurrentTime(0);
-      setDuration(0);
 
-      window.setTimeout(() => {
-        const el = audioRef.current;
-        if (!el) return;
-        el.play()
-          .then(() => {
-            setIsPlaying(true);
-            showToast('Background music saved & playing 🎵');
-          })
-          .catch(() => {
-            setIsPlaying(false);
-            showToast('Background song saved — press play to listen 🎵');
-          });
-      }, 60);
-    },
-    [isAdmin, audioUrl, publicAudioUrl, showToast],
-  );
-
-  const handleSelectPublicAudioFile = useCallback(
-    (file: File) => {
-      if (!isAdmin) {
-        setAdminModalOpen(true);
-        showToast('Admin login required to upload music 🔐');
-        return;
-      }
-      romanticMelody.stop();
-      setMelodyPlaying(false);
-      if (publicAudioUrl) {
-        URL.revokeObjectURL(publicAudioUrl);
-      }
+      const cleanName = file.name.replace(/\.[^/.]+$/, '').trim() || 'Our Song';
       const nextUrl = URL.createObjectURL(file);
-      setPublicAudioUrl(nextUrl);
-      setPublicTrackName(file.name.replace(/\.[^/.]+$/, ''));
+
+      const prevUrl = audioUrlRef.current;
+      if (prevUrl && prevUrl.startsWith('blob:') && prevUrl !== nextUrl) {
+        URL.revokeObjectURL(prevUrl);
+      }
+      audioUrlRef.current = nextUrl;
+
+      setAudioUrl(nextUrl);
+      setTrackName(cleanName);
       setCurrentTime(0);
       setDuration(0);
 
-      window.setTimeout(() => {
-        const el = audioRef.current;
-        if (!el) return;
-        el.play()
-          .then(() => {
-            setIsPlaying(true);
-            showToast('Playing your selected song 🎵');
-          })
-          .catch(() => {
-            setIsPlaying(false);
-            showToast('Song ready — press play to listen 🎵');
-          });
-      }, 60);
-    },
-    [isAdmin, publicAudioUrl, showToast],
-  );
+      // Start playback synchronously inside the file-picker user gesture before awaiting storage/upload
+      const el = audioRef.current;
+      let startedPlaying = false;
+      if (el) {
+        el.pause();
+        el.src = nextUrl;
+        el.currentTime = 0;
+        el.load();
 
-  const handleClearPublicAudio = useCallback(() => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-    }
-    if (publicAudioUrl) {
-      URL.revokeObjectURL(publicAudioUrl);
-    }
-    setPublicAudioUrl(null);
-    setPublicTrackName('');
-    setIsPlaying(false);
-    setCurrentTime(0);
-    setDuration(0);
-    showToast('Switched back to default music 🎵');
-  }, [publicAudioUrl, showToast]);
+        const tryPlay = () =>
+          el
+            .play()
+            .then(() => {
+              startedPlaying = true;
+              setIsPlaying(true);
+            })
+            .catch(() => {
+              // Retry once audio metadata/frames are ready if initial load interrupted play()
+              const onCanPlay = () => {
+                el.play()
+                  .then(() => {
+                    startedPlaying = true;
+                    setIsPlaying(true);
+                  })
+                  .catch(() => {
+                    setIsPlaying(false);
+                  });
+              };
+              el.addEventListener('canplay', onCanPlay, {once: true});
+            });
+
+        void tryPlay();
+      }
+
+      const {savedLocally, savedOnServer} = await saveAudioTrack(file);
+      if (savedLocally || savedOnServer) {
+        showToast(
+          startedPlaying || !el?.paused
+            ? 'Music saved permanently & playing 🎵'
+            : 'Music saved permanently — tap Play if paused 🎵',
+        );
+      } else {
+        showToast('Playing song (storage unavailable) 🎵');
+      }
+    },
+    [isAdmin, showToast],
+  );
 
   const handleRemoveAudio = useCallback(async () => {
     if (!isAdmin) return;
     if (audioRef.current) {
       audioRef.current.pause();
+      audioRef.current.removeAttribute('src');
+      audioRef.current.load();
     }
-    if (audioUrl) {
-      URL.revokeObjectURL(audioUrl);
+    if (audioUrlRef.current && audioUrlRef.current.startsWith('blob:')) {
+      URL.revokeObjectURL(audioUrlRef.current);
     }
+    audioUrlRef.current = null;
     await clearSavedAudio();
     setAudioUrl(null);
     setTrackName('Play a song for us');
@@ -502,7 +491,7 @@ export default function App() {
     setCurrentTime(0);
     setDuration(0);
     showToast('Saved background song removed 🎵');
-  }, [isAdmin, audioUrl, showToast]);
+  }, [isAdmin, showToast]);
 
   const handleTogglePlay = useCallback(() => {
     if (stage !== 'unlocked' && stage !== 'welcomeSplash') return;
@@ -569,6 +558,10 @@ export default function App() {
       <audio
         ref={audioRef}
         src={effectiveAudioUrl ?? undefined}
+        loop
+        preload="auto"
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
         onTimeUpdate={() => {
           if (audioRef.current) setCurrentTime(audioRef.current.currentTime);
         }}
@@ -853,7 +846,7 @@ export default function App() {
                     isAdmin={isAdmin}
                     audioUrl={effectiveAudioUrl}
                     trackName={effectiveTrackName}
-                    hasPublicOverride={Boolean(publicAudioUrl)}
+                    hasPublicOverride={Boolean(audioUrl)}
                     isPlaying={isPlaying}
                     melodyPlaying={melodyPlaying}
                     currentTime={currentTime}
@@ -862,8 +855,8 @@ export default function App() {
                       setAdminInitialTab('controls');
                       setAdminModalOpen(true);
                     }}
-                    onSelectFile={handleSelectPublicAudioFile}
-                    onClearPublicAudio={handleClearPublicAudio}
+                    onSelectFile={(file) => void handleSelectAudioFile(file)}
+                    onClearPublicAudio={() => void handleRemoveAudio()}
                     onTogglePlay={handleTogglePlay}
                     onToggleAnyMusic={handleToggleWelcomeMusic}
                     onSeek={handleSeek}

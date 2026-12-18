@@ -16,6 +16,34 @@ const PORT =
 const ROOT_DIR = process.cwd();
 const DATA_DIR = path.join(ROOT_DIR, '.data');
 const STORE_PATH = path.join(DATA_DIR, 'push-store.json');
+const AUDIO_META_PATH = path.join(DATA_DIR, 'background-audio.json');
+const AUDIO_FILE_PATH = path.join(DATA_DIR, 'background-audio.bin');
+
+interface StoredAudioMeta {
+  name: string;
+  mimeType: string;
+  size: number;
+  updatedAt: number;
+}
+
+function readAudioMeta(): StoredAudioMeta | null {
+  try {
+    if (!fs.existsSync(AUDIO_META_PATH) || !fs.existsSync(AUDIO_FILE_PATH)) {
+      return null;
+    }
+    const raw = fs.readFileSync(AUDIO_META_PATH, 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<StoredAudioMeta>;
+    if (!parsed.name || !parsed.updatedAt) return null;
+    return {
+      name: parsed.name,
+      mimeType: parsed.mimeType || 'audio/mpeg',
+      size: typeof parsed.size === 'number' ? parsed.size : 0,
+      updatedAt: parsed.updatedAt,
+    };
+  } catch {
+    return null;
+  }
+}
 
 interface SchedulerSettings {
   enabled: boolean;
@@ -451,6 +479,91 @@ async function startServer() {
     store.sentHistory = {};
     saveStore(store);
     res.json({ok: true, sentCount: 0});
+  });
+
+  app.get('/api/audio', (_req: Request, res: Response) => {
+    const meta = readAudioMeta();
+    if (!meta) {
+      res.json({ok: true, hasAudio: false});
+      return;
+    }
+    res.json({
+      ok: true,
+      hasAudio: true,
+      name: meta.name,
+      mimeType: meta.mimeType,
+      size: meta.size,
+      updatedAt: meta.updatedAt,
+      url: `/api/audio/file?v=${meta.updatedAt}`,
+    });
+  });
+
+  app.get('/api/audio/file', (_req: Request, res: Response) => {
+    const meta = readAudioMeta();
+    if (!meta || !fs.existsSync(AUDIO_FILE_PATH)) {
+      res.status(404).json({ok: false, error: 'No saved audio file.'});
+      return;
+    }
+    res.setHeader('Content-Type', meta.mimeType || 'audio/mpeg');
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(AUDIO_FILE_PATH);
+  });
+
+  app.post(
+    '/api/audio',
+    express.raw({type: '*/*', limit: '50mb'}),
+    (req: Request, res: Response) => {
+      const bodyBuffer = Buffer.isBuffer(req.body) ? req.body : null;
+      if (!bodyBuffer || bodyBuffer.length === 0) {
+        res.status(400).json({ok: false, error: 'Empty audio upload.'});
+        return;
+      }
+
+      if (!fs.existsSync(DATA_DIR)) {
+        fs.mkdirSync(DATA_DIR, {recursive: true});
+      }
+
+      const rawNameHeader = req.header('x-audio-name') || '';
+      let decodedName = 'Our Song';
+      try {
+        decodedName =
+          decodeURIComponent(rawNameHeader).replace(/\.[^/.]+$/, '').trim() ||
+          'Our Song';
+      } catch {
+        decodedName = rawNameHeader.replace(/\.[^/.]+$/, '').trim() || 'Our Song';
+      }
+
+      const mimeType =
+        (req.header('x-audio-type') || req.header('content-type') || '').trim() ||
+        'audio/mpeg';
+
+      const meta: StoredAudioMeta = {
+        name: decodedName.slice(0, 120),
+        mimeType,
+        size: bodyBuffer.length,
+        updatedAt: Date.now(),
+      };
+
+      fs.writeFileSync(AUDIO_FILE_PATH, bodyBuffer);
+      fs.writeFileSync(AUDIO_META_PATH, JSON.stringify(meta, null, 2), 'utf-8');
+
+      res.json({
+        ok: true,
+        hasAudio: true,
+        ...meta,
+        url: `/api/audio/file?v=${meta.updatedAt}`,
+      });
+    },
+  );
+
+  app.delete('/api/audio', (_req: Request, res: Response) => {
+    try {
+      if (fs.existsSync(AUDIO_FILE_PATH)) fs.unlinkSync(AUDIO_FILE_PATH);
+      if (fs.existsSync(AUDIO_META_PATH)) fs.unlinkSync(AUDIO_META_PATH);
+    } catch {
+      // Ignore cleanup errors
+    }
+    res.json({ok: true, hasAudio: false});
   });
 
   if (process.env.NODE_ENV === 'production') {

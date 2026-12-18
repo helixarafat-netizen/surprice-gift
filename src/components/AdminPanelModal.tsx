@@ -694,8 +694,8 @@ export function AdminPanelModal({
                       </h3>
                       <p className="truncate text-xs text-[#8f5770]">
                         {hasAudio
-                          ? `Saved song: ${trackName} (plays automatically after fingerprint)`
-                          : 'Using default romantic melody after fingerprint · Upload a song to save it permanently'}
+                          ? `Saved permanently: ${trackName} (starts automatically & stays saved)`
+                          : 'Using default romantic melody · Upload a song to save it permanently'}
                       </p>
                     </div>
 

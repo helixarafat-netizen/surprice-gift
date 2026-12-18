@@ -86,11 +86,11 @@ export function MelodyPlayer({
                 <HoverText
                   text={
                     activePlaying
-                      ? 'Now playing across all pages 🎶'
+                      ? 'Saved permanently · Now playing across all pages 🎶'
                       : audioUrl
-                        ? 'Ready to play whenever you are ♡'
+                        ? 'Saved permanently · Ready to play whenever you are ♡'
                         : isAdmin
-                          ? 'Built-in melody ready · Or upload a song'
+                          ? 'Built-in melody ready · Or upload a song to save permanently'
                           : 'Built-in romantic melody ready ♡'
                   }
                 />
@@ -122,7 +122,7 @@ export function MelodyPlayer({
               <>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#f2c8d8] bg-[#fff5f9] px-5 py-2.5 text-sm font-semibold text-[#8d3a5c] whitespace-nowrap transition-all hover:-translate-y-0.5 hover:border-[#df6798] hover:bg-[#ffe9f1]">
                   <Upload className="h-4 w-4 shrink-0" />
-                  <HoverText text="Choose music" />
+                  <HoverText text={audioUrl ? 'Change music' : 'Upload music'} />
                   <input
                     type="file"
                     accept="audio/*"
@@ -135,11 +135,11 @@ export function MelodyPlayer({
                   <button
                     type="button"
                     onClick={onClearPublicAudio}
-                    aria-label="Reset to default background song"
+                    aria-label="Remove saved song and reset to default melody"
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#f2c8d8] bg-white px-4 py-2.5 text-sm font-semibold text-[#7d3655] whitespace-nowrap transition-colors hover:bg-[#fff3f8] hover:text-[#b8295c]"
                   >
                     <RotateCcw className="h-4 w-4 shrink-0" />
-                    <span>Reset</span>
+                    <span>Remove</span>
                   </button>
                 ) : null}
               </>

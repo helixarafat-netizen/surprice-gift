@@ -363,19 +363,19 @@ a[href]:not(.no-glass):active::after,
 /* Bubu & Dudu Moving Couple & Mood Animations */
 @keyframes roamAcross {
   0% {
-    transform: translateX(-10vw);
+    transform: translateX(-110px);
   }
   48% {
-    transform: translateX(calc(100vw - 150px));
+    transform: translateX(calc(100vw - 135px));
   }
   50% {
-    transform: translateX(calc(100vw - 150px));
+    transform: translateX(calc(100vw - 135px));
   }
   98% {
-    transform: translateX(-10vw);
+    transform: translateX(-110px);
   }
   100% {
-    transform: translateX(-10vw);
+    transform: translateX(-110px);
   }
 }
 
@@ -393,16 +393,16 @@ a[href]:not(.no-glass):active::after,
 
 @keyframes bearWaddle {
   0%, 100% {
-    transform: translateY(0px) rotate(-3deg);
+    transform: translateY(0px) rotate(-4deg);
   }
   25% {
-    transform: translateY(-6px) rotate(0deg);
+    transform: translateY(-7px) rotate(0deg);
   }
   50% {
-    transform: translateY(0px) rotate(3deg);
+    transform: translateY(0px) rotate(4deg);
   }
   75% {
-    transform: translateY(-6px) rotate(0deg);
+    transform: translateY(-7px) rotate(0deg);
   }
 }
 
@@ -411,43 +411,84 @@ a[href]:not(.no-glass):active::after,
     transform: rotate(0deg);
   }
   50% {
-    transform: rotate(-22deg);
+    transform: rotate(-28deg);
+  }
+}
+
+@keyframes pawWaveRight {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(28deg);
+  }
+}
+
+@keyframes earWiggle {
+  0%, 100% {
+    transform: rotate(0deg) scale(1);
+  }
+  25% {
+    transform: rotate(-6deg) scale(1.04);
+  }
+  75% {
+    transform: rotate(5deg) scale(0.98);
+  }
+}
+
+@keyframes bearHeadBob {
+  0%, 100% {
+    transform: translateY(0px) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(-2.5px) rotate(2.5deg);
+  }
+}
+
+@keyframes bearCheekPulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: scale(1.18);
+    opacity: 1;
   }
 }
 
 @keyframes bearBlink {
-  0%, 92%, 100% {
+  0%, 88%, 100% {
     transform: scaleY(1);
   }
-  96% {
-    transform: scaleY(0.1);
+  94% {
+    transform: scaleY(0.08);
   }
 }
 
 @keyframes bubuHop {
   0%, 100% {
-    transform: translateY(0) scale(1);
+    transform: translateY(0) scale(1, 1);
   }
-  40% {
-    transform: translateY(-9px) scale(1.03, 0.98);
+  35% {
+    transform: translateY(-10px) scale(0.97, 1.04);
   }
-  70% {
-    transform: translateY(0) scale(0.98, 1.02);
+  65% {
+    transform: translateY(0) scale(1.04, 0.96);
   }
 }
 
 @keyframes bearHappyDance {
   0%, 100% {
-    transform: translateY(0) rotate(-4deg) scale(1);
+    transform: translateY(0) rotate(-5deg) scale(1, 1);
   }
-  30% {
-    transform: translateY(-14px) rotate(4deg) scale(1.06);
+  25% {
+    transform: translateY(-15px) rotate(5deg) scale(0.96, 1.06);
   }
-  60% {
-    transform: translateY(-2px) rotate(-3deg) scale(0.98, 1.03);
+  50% {
+    transform: translateY(0) rotate(-4deg) scale(1.06, 0.94);
   }
-  80% {
-    transform: translateY(-10px) rotate(3deg) scale(1.04);
+  75% {
+    transform: translateY(-11px) rotate(4deg) scale(0.98, 1.04);
   }
 }
 
@@ -585,21 +626,45 @@ a[href]:not(.no-glass):active::after,
 .animate-paw-wave {
   transform-box: fill-box;
   transform-origin: 80% 50%;
-  animation: pawWave 0.8s ease-in-out infinite;
+  animation: pawWave 0.75s ease-in-out infinite;
+}
+
+.animate-paw-wave-right {
+  transform-box: fill-box;
+  transform-origin: 20% 50%;
+  animation: pawWaveRight 0.75s ease-in-out infinite;
+}
+
+.animate-ear-wiggle {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: earWiggle 2.2s ease-in-out infinite;
+}
+
+.animate-bear-head {
+  transform-box: fill-box;
+  transform-origin: 50% 85%;
+  animation: bearHeadBob 2.4s ease-in-out infinite;
+}
+
+.animate-cheek-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: bearCheekPulse 1.6s ease-in-out infinite;
 }
 
 .animate-bear-blink {
   transform-box: fill-box;
   transform-origin: center;
-  animation: bearBlink 4.2s ease-in-out infinite;
+  animation: bearBlink 3.6s ease-in-out infinite;
 }
 
 .animate-bubu-hop {
-  animation: bubuHop 1.5s ease-in-out infinite;
+  animation: bubuHop 1.45s ease-in-out infinite;
 }
 
 .animate-bear-happy {
-  animation: bearHappyDance 0.85s ease-in-out infinite;
+  animation: bearHappyDance 0.8s ease-in-out infinite;
 }
 
 .animate-bear-angry {
@@ -640,6 +705,10 @@ a[href]:not(.no-glass):active::after,
   .animate-roam-flip,
   .animate-bear-waddle,
   .animate-paw-wave,
+  .animate-paw-wave-right,
+  .animate-ear-wiggle,
+  .animate-bear-head,
+  .animate-cheek-pulse,
   .animate-bear-blink,
   .animate-bubu-hop,
   .animate-bear-happy,
