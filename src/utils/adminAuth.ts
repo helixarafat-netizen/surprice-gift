@@ -27,15 +27,15 @@ export interface HomeScreenConfig {
   subtitle: string;
 }
 
-const ADMIN_HASH_KEY = 'sweetheartAdminPassHash_v1';
-const APP_PIN_KEY = 'sweetheartAppPin_v1';
+const ADMIN_HASH_KEY = 'sweetheartAdminPassHash_v2';
+const APP_PIN_KEY = 'sweetheartAppPin_v2';
 const SECRET_GIFT_KEY = 'sweetheartSecretGiftMessage_v1';
 const SECRET_GIFT_CONFIG_KEY = 'sweetheartSecretGiftConfig_v1';
 const HOME_SCREEN_CONFIG_KEY = 'sweetheartHomeScreenConfig_v1';
 const QUESTIONS_KEY = 'sweetheartQuestions_v1';
 
-export const DEFAULT_APP_PIN = '1432';
-export const DEFAULT_ADMIN_PASSWORD = 'admin1432';
+export const DEFAULT_APP_PIN = '7890';
+export const DEFAULT_ADMIN_PASSWORD = 'araf&anisha147';
 
 export const DEFAULT_SECRET_GIFT_MESSAGE =
   'Anisha Phaki, you are my favourite person to make memories with. I hope this little corner makes you feel as special as you are. I love you, Lokki! 💗🌷✨';
