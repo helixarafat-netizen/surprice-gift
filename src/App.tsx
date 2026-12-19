@@ -439,8 +439,8 @@ export default function App() {
           }`}
         >
           {/* Top Bar: Menu on Left, Centered App Name, Music Settings & Background Audio Toggle on Right */}
-          <header className="relative z-40 mb-3 grid shrink-0 grid-cols-[auto_1fr_auto] items-center gap-2 border-b border-[#f3d4e0] pb-2.5 sm:mb-4 sm:gap-4 sm:pb-3.5">
-            <div ref={menuRef} className="relative z-40 shrink-0">
+          <header className="relative z-[45] mb-3 grid shrink-0 grid-cols-[auto_1fr_auto] items-center gap-2 border-b border-[#f3d4e0] pb-2.5 sm:mb-4 sm:gap-4 sm:pb-3.5">
+            <div ref={menuRef} className="relative z-[45] shrink-0">
               <button
                 type="button"
                 onClick={() => setMenuOpen((prev) => !prev)}
@@ -613,7 +613,7 @@ export default function App() {
           {stage === 'unlocked' ? (
             <nav
               aria-label="Gift pages"
-              className="relative z-40 mb-2 flex shrink-0 flex-wrap items-center justify-center gap-1.5 px-0.5 py-0.5 sm:mb-3 sm:gap-2.5 md:gap-3"
+              className="relative z-[38] mb-2 flex shrink-0 flex-wrap items-center justify-center gap-1.5 px-0.5 py-0.5 sm:mb-3 sm:gap-2.5 md:gap-3"
             >
               <button
                 type="button"
