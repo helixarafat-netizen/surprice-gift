@@ -1,5 +1,7 @@
 import {
   onAuthStateChanged,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
   type User,
@@ -80,6 +82,69 @@ export async function signInCloudAdminWithGoogle(): Promise<{
       return {
         ok: false,
         error: `Domain "${host}" is not authorized in Firebase Auth yet. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`,
+      };
+    }
+    return {ok: false, error: message};
+  }
+}
+
+export async function signInCloudAdminWithEmailPassword(
+  email: string,
+  password: string,
+): Promise<{
+  ok: boolean;
+  user?: User;
+  isCloudAdmin?: boolean;
+  error?: string;
+}> {
+  const cleanEmail = email.trim();
+  if (!cleanEmail || !password) {
+    return {ok: false, error: 'Please enter both email and app password.'};
+  }
+  if (cleanEmail.toLowerCase() !== BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+    return {
+      ok: false,
+      error: `Only the owner email (${BOOTSTRAPPED_ADMIN_EMAIL}) can sign in to the Admin Panel.`,
+    };
+  }
+  try {
+    const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+    const user = cred.user;
+    if (!user.emailVerified) {
+      await sendEmailVerification(user).catch(() => {});
+      await signOut(auth).catch(() => {});
+      return {
+        ok: false,
+        error:
+          'Verification email sent! Please click the link in your inbox once, then sign in again.',
+      };
+    }
+    return {ok: true, user, isCloudAdmin: true};
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : 'Email sign-in failed.';
+    if (message.includes('operation-not-allowed')) {
+      return {
+        ok: false,
+        error:
+          'Enable "Email/Password" in Firebase Console → Authentication → Sign-in method first.',
+      };
+    }
+    if (
+      message.includes('invalid-credential') ||
+      message.includes('wrong-password') ||
+      message.includes('user-not-found')
+    ) {
+      return {
+        ok: false,
+        error:
+          'Invalid email or app password. Set an app password for your owner email in Firebase Console → Authentication → Users.',
+      };
+    }
+    if (message.includes('too-many-requests')) {
+      return {
+        ok: false,
+        error: 'Too many attempts. Please wait a few minutes and try again.',
       };
     }
     return {ok: false, error: message};

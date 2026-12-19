@@ -77,6 +77,7 @@ import {GiftPageId} from './HubPage';
 import {AdminPhotoManager} from './AdminPhotoManager';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
+  signInCloudAdminWithEmailPassword,
   signInCloudAdminWithGoogle,
   signOutCloudAdmin,
 } from '../firebase/firestoreSync';
@@ -143,6 +144,12 @@ export function AdminPanelModal({
   const [verifying, setVerifying] = useState(false);
   const [cloudConnecting, setCloudConnecting] = useState(false);
   const [cloudError, setCloudError] = useState('');
+  const [ownerEmailInput, setOwnerEmailInput] = useState(
+    BOOTSTRAPPED_ADMIN_EMAIL,
+  );
+  const [ownerEmailPassword, setOwnerEmailPassword] = useState('');
+  const [showOwnerEmailPassword, setShowOwnerEmailPassword] = useState(false);
+  const [emailSigningIn, setEmailSigningIn] = useState(false);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [setupPin, setSetupPin] = useState('7890');
 
@@ -331,6 +338,26 @@ export function AdminPanelModal({
   const handleDisconnectGoogleCloud = async () => {
     await signOutCloudAdmin();
     onToast('Cloud Sync disconnected.');
+  };
+
+  const handleOwnerEmailSignIn = async () => {
+    setCloudError('');
+    setLoginError('');
+    setEmailSigningIn(true);
+    const res = await signInCloudAdminWithEmailPassword(
+      ownerEmailInput,
+      ownerEmailPassword,
+    );
+    setEmailSigningIn(false);
+    if (!res.ok) {
+      const msg = res.error || 'Could not sign in with owner email.';
+      setCloudError(msg);
+      setLoginError(msg);
+      return;
+    }
+    setOwnerEmailPassword('');
+    setShowOwnerEmailPassword(false);
+    onToast('Owner signed in · Live all-device Cloud Sync active! ☁️✨');
   };
 
   const handleWelcomeAudioPick = (e: ChangeEvent<HTMLInputElement>) => {
@@ -722,6 +749,73 @@ export function AdminPanelModal({
                     : 'Sign in with Google (All-Device Sync)'}
                 </span>
               </button>
+
+              <div className="mt-3.5 space-y-2 border-t border-[#f3d4e0] pt-3">
+                <p className="text-[11px] font-semibold text-[#6a2c48]">
+                  Or Owner Email &amp; Firebase App Password
+                </p>
+                <p className="text-[10px] leading-snug text-[#8f5770]">
+                  Use the separate password set in Firebase Console (do not enter your real Gmail password).
+                </p>
+                <input
+                  type="email"
+                  value={ownerEmailInput}
+                  onChange={(e) => {
+                    setOwnerEmailInput(e.target.value);
+                    setLoginError('');
+                  }}
+                  placeholder={BOOTSTRAPPED_ADMIN_EMAIL}
+                  className="h-10 w-full rounded-xl border border-[#f0c5d6] bg-white px-3 text-xs text-[#4a2535] outline-none focus:border-[#c93b6b]"
+                />
+                <div className="relative flex items-center">
+                  <input
+                    type={showOwnerEmailPassword ? 'text' : 'password'}
+                    value={ownerEmailPassword}
+                    onChange={(e) => {
+                      setOwnerEmailPassword(e.target.value);
+                      setLoginError('');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleOwnerEmailSignIn();
+                      }
+                    }}
+                    placeholder="Enter Firebase admin password..."
+                    className="h-10 w-full rounded-xl border border-[#f0c5d6] bg-white pr-20 pl-3 text-xs text-[#4a2535] outline-none focus:border-[#c93b6b]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowOwnerEmailPassword((prev) => !prev)}
+                    aria-label={
+                      showOwnerEmailPassword ? 'Hide password' : 'Show password'
+                    }
+                    className="absolute right-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-[#f2c8d8] bg-[#fff5f9] px-2 text-[11px] font-semibold text-[#7d3655]"
+                  >
+                    {showOwnerEmailPassword ? (
+                      <>
+                        <EyeOff className="h-3 w-3" />
+                        <span>Hide</span>
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="h-3 w-3" />
+                        <span>Show</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  disabled={emailSigningIn}
+                  onClick={() => void handleOwnerEmailSignIn()}
+                  className="inline-flex h-9 w-full cursor-pointer items-center justify-center rounded-full border border-[#e69eb9] bg-white px-4 text-xs font-semibold text-[#b8295c] shadow-sm transition-colors hover:bg-[#ffeef5] disabled:opacity-60"
+                >
+                  {emailSigningIn
+                    ? 'Signing in...'
+                    : 'Sign in with Email & App Password'}
+                </button>
+              </div>
             </div>
 
             <div className="relative my-4 flex items-center justify-center">
