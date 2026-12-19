@@ -74,6 +74,14 @@ export async function signInCloudAdminWithGoogle(): Promise<{
     if (message.includes('popup-closed-by-user')) {
       return {ok: false, error: 'Google sign-in popup was closed.'};
     }
+    if (message.includes('unauthorized-domain')) {
+      const host =
+        typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      return {
+        ok: false,
+        error: `Domain "${host}" is not authorized in Firebase Auth yet. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`,
+      };
+    }
     return {ok: false, error: message};
   }
 }
