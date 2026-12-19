@@ -1,0 +1,98 @@
+{
+  "entities": {
+    "SharedAppState": {
+      "title": "SharedAppState",
+      "description": "Public non-PII keepsake gift configuration and content synced in real time across all devices from the Admin Panel. Contains no passwords, PINs, or user PII.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "description": "Monotonic version number incremented on every admin save."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore server timestamp of the last admin update."
+        },
+        "mediaRevision": {
+          "type": "integer",
+          "description": "Optional counter bumped when server-hosted photos or audio change."
+        },
+        "homeConfig": {
+          "type": "object",
+          "description": "Home screen banner eyebrow, heading, and subtitle (each bounded in length).",
+          "properties": {
+            "eyebrow": { "type": "string", "maxLength": 120 },
+            "heading": { "type": "string", "maxLength": 160 },
+            "subtitle": { "type": "string", "maxLength": 600 }
+          }
+        },
+        "welcomeCelebrationConfig": {
+          "type": "object",
+          "description": "Welcome celebration splash text and button label.",
+          "properties": {
+            "eyebrow": { "type": "string", "maxLength": 120 },
+            "heading": { "type": "string", "maxLength": 160 },
+            "subtitle": { "type": "string", "maxLength": 600 },
+            "buttonLabel": { "type": "string", "maxLength": 80 }
+          }
+        },
+        "secretGiftConfig": {
+          "type": "object",
+          "description": "Primary secret gift fields and bounded list of up to 50 gift cards.",
+          "properties": {
+            "title": { "type": "string", "maxLength": 120 },
+            "teaser": { "type": "string", "maxLength": 240 },
+            "message": { "type": "string", "maxLength": 1200 },
+            "gifts": { "type": "array", "description": "Bounded list of up to 50 SecretGiftItem objects." }
+          }
+        },
+        "questions": {
+          "type": "array",
+          "description": "Bounded list of up to 50 heart-to-heart QuestionItem objects."
+        },
+        "specialDaysSettings": {
+          "type": "object",
+          "description": "Birthday and monthly anniversary messages, notification toggle, and HH:MM schedule.",
+          "properties": {
+            "birthdayTitle": { "type": "string", "maxLength": 160 },
+            "birthdayMessage": { "type": "string", "maxLength": 1200 },
+            "anniversaryTitle": { "type": "string", "maxLength": 160 },
+            "anniversaryWishes": { "type": "array", "description": "Bounded list of up to 50 wish strings." },
+            "notificationsEnabled": { "type": "boolean" },
+            "notificationTime": { "type": "string", "maxLength": 5, "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" }
+          }
+        },
+        "loveLetters": {
+          "type": "array",
+          "description": "Bounded list of up to 100 LoveLetterSyncItem objects."
+        },
+        "diaryPages": {
+          "type": "array",
+          "description": "Bounded list of up to 200 DiaryPage objects."
+        }
+      },
+      "required": ["version", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Optional extra admin UID allowlist document managed via Firebase Console.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["admin"] }
+      },
+      "required": ["uid", "role"]
+    }
+  },
+  "firestore": {
+    "/appState/{docId}": {
+      "schema": { "$ref": "#/entities/SharedAppState" },
+      "description": "Single shared keepsake config document (docId = 'shared'). Publicly readable (non-PII) for live viewer sync; strictly admin-writable."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin UID allowlist for RBAC verification. Read-only for the owning admin; writes disabled from client SDK."
+    }
+  }
+}

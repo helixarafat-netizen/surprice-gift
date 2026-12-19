@@ -1,0 +1,203 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Reusable Hardened Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedAdminEmail() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'helixarafat@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedAdminEmail()
+        || (isSignedIn() && request.auth.token.email_verified == true && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    // ---- Entity Validation Helpers (No existing()/diff() inside helpers) ----
+    function isValidHomeConfig(cfg) {
+      return cfg is map
+        && cfg.keys().hasAll(['eyebrow', 'heading', 'subtitle'])
+        && cfg.keys().hasOnly(['eyebrow', 'heading', 'subtitle'])
+        && isBoundedString(cfg.eyebrow, 120)
+        && isBoundedString(cfg.heading, 160)
+        && isBoundedString(cfg.subtitle, 600);
+    }
+
+    function isValidWelcomeConfig(cfg) {
+      return cfg is map
+        && cfg.keys().hasAll(['eyebrow', 'heading', 'subtitle', 'buttonLabel'])
+        && cfg.keys().hasOnly(['eyebrow', 'heading', 'subtitle', 'buttonLabel'])
+        && isBoundedString(cfg.eyebrow, 120)
+        && isBoundedString(cfg.heading, 160)
+        && isBoundedString(cfg.subtitle, 600)
+        && isBoundedString(cfg.buttonLabel, 80);
+    }
+
+    function isValidSecretGiftConfig(cfg) {
+      return cfg is map
+        && cfg.keys().hasAll(['title', 'teaser', 'message', 'gifts'])
+        && cfg.keys().hasOnly(['title', 'teaser', 'message', 'gifts'])
+        && isBoundedString(cfg.title, 120)
+        && isBoundedString(cfg.teaser, 240)
+        && isBoundedString(cfg.message, 1200)
+        && cfg.gifts is list
+        && cfg.gifts.size() <= 50
+        && (cfg.gifts.size() == 0 || (cfg.gifts[0] is map && cfg.gifts[0].keys().hasOnly(['id', 'title', 'teaser', 'message'])));
+    }
+
+    function isValidQuestionsList(items) {
+      return items is list
+        && items.size() <= 50
+        && (items.size() == 0 || (items[0] is map && items[0].keys().hasOnly(['id', 'prompt', 'yesLabel', 'noLabel', 'yesReply', 'noReply'])));
+    }
+
+    function isValidSpecialDaysSettings(cfg) {
+      return cfg is map
+        && cfg.keys().hasAll([
+          'birthdayTitle',
+          'birthdayMessage',
+          'anniversaryTitle',
+          'anniversaryWishes',
+          'notificationsEnabled',
+          'notificationTime'
+        ])
+        && cfg.keys().hasOnly([
+          'birthdayTitle',
+          'birthdayMessage',
+          'anniversaryTitle',
+          'anniversaryWishes',
+          'notificationsEnabled',
+          'notificationTime'
+        ])
+        && isBoundedString(cfg.birthdayTitle, 160)
+        && isBoundedString(cfg.birthdayMessage, 1200)
+        && isBoundedString(cfg.anniversaryTitle, 160)
+        && cfg.anniversaryWishes is list
+        && cfg.anniversaryWishes.size() <= 50
+        && (cfg.anniversaryWishes.size() == 0 || isBoundedString(cfg.anniversaryWishes[0], 300))
+        && cfg.notificationsEnabled is bool
+        && cfg.notificationTime is string
+        && cfg.notificationTime.size() == 5
+        && cfg.notificationTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$');
+    }
+
+    function isValidLoveLettersList(items) {
+      return items is list
+        && items.size() <= 100
+        && (items.size() == 0 || (items[0] is map && items[0].keys().hasOnly(['id', 'title', 'body', 'signature'])));
+    }
+
+    function isValidDiaryPagesList(items) {
+      return items is list
+        && items.size() <= 200
+        && (items.size() == 0 || (items[0] is map && items[0].keys().hasOnly(['id', 'pageNumber', 'title', 'date', 'content', 'updatedAt'])));
+    }
+
+    function isValidSharedState(data) {
+      return data is map
+        && data.keys().hasAll(['version', 'updatedAt'])
+        && data.keys().hasOnly([
+          'version',
+          'updatedAt',
+          'mediaRevision',
+          'homeConfig',
+          'welcomeCelebrationConfig',
+          'secretGiftConfig',
+          'questions',
+          'specialDaysSettings',
+          'loveLetters',
+          'diaryPages'
+        ])
+        && data.version is int
+        && data.version >= 1
+        && data.updatedAt == request.time
+        && (!('mediaRevision' in data) || (data.mediaRevision is int && data.mediaRevision >= 0))
+        && (!('homeConfig' in data) || isValidHomeConfig(data.homeConfig))
+        && (!('welcomeCelebrationConfig' in data) || isValidWelcomeConfig(data.welcomeCelebrationConfig))
+        && (!('secretGiftConfig' in data) || isValidSecretGiftConfig(data.secretGiftConfig))
+        && (!('questions' in data) || isValidQuestionsList(data.questions))
+        && (!('specialDaysSettings' in data) || isValidSpecialDaysSettings(data.specialDaysSettings))
+        && (!('loveLetters' in data) || isValidLoveLettersList(data.loveLetters))
+        && (!('diaryPages' in data) || isValidDiaryPagesList(data.diaryPages));
+    }
+
+    // ---- Shared Non-PII App State (Single Doc: 'shared') ----
+    match /appState/{docId} {
+      // Intentionally public read-only get on the single non-PII keepsake display doc
+      // so every viewer device receives live updates via onSnapshot without Google login.
+      allow get: if isValidId(docId) && docId == 'shared';
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidId(docId)
+        && docId == 'shared'
+        && isValidSharedState(incoming())
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(docId)
+        && docId == 'shared'
+        && isValidSharedState(incoming())
+        && incoming().version >= existing().version
+        && (
+          isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'version',
+            'updatedAt',
+            'mediaRevision',
+            'homeConfig',
+            'welcomeCelebrationConfig',
+            'secretGiftConfig',
+            'questions',
+            'specialDaysSettings',
+            'loveLetters',
+            'diaryPages'
+          ])
+        );
+
+      allow delete: if false;
+    }
+
+    // ---- Admin Allowlist (managed via Firebase Console only) ----
+    match /admins/{userId} {
+      allow get: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.token.email_verified == true
+        && request.auth.uid == userId;
+      allow list: if false;
+      allow write: if false;
+    }
+
+    // ---- Startup Connectivity Health Check Doc ----
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+      allow list: if false;
+      allow write: if false;
+    }
+  }
+}

@@ -69,6 +69,10 @@ import {
   checkAndTriggerDueSpecialDayNotification,
   registerAppServiceWorker,
 } from './utils/notificationService';
+import {
+  signOutCloudAdmin,
+  subscribeToFirebaseAuth,
+} from './firebase/firestoreSync';
 
 type AppStage =
   | 'locked'
@@ -100,7 +104,10 @@ export default function App() {
   const pageScrollRef = useRef<HTMLDivElement | null>(null);
 
   // Admin access state (read-only for everyone until admin logs in)
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [serverIsAdmin, setServerIsAdmin] = useState(false);
+  const [isCloudAdmin, setIsCloudAdmin] = useState(false);
+  const [cloudAdminEmail, setCloudAdminEmail] = useState<string | null>(null);
+  const isAdmin = serverIsAdmin || isCloudAdmin;
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [adminInitialTab, setAdminInitialTab] = useState<
     'controls' | 'photos' | 'questions' | 'specialDays' | 'security'
@@ -168,6 +175,10 @@ export default function App() {
   useEffect(() => {
     void registerAppServiceWorker();
     const stopSync = startRealtimeSync();
+    const stopAuth = subscribeToFirebaseAuth((user, cloudAdmin) => {
+      setIsCloudAdmin(cloudAdmin);
+      setCloudAdminEmail(cloudAdmin ? user?.email ?? null : null);
+    });
     const handleRemoteState = () => {
       setHomeConfig(getHomeScreenConfig());
       setWelcomeConfig(getWelcomeCelebrationConfig());
@@ -178,6 +189,7 @@ export default function App() {
     window.addEventListener(APP_STATE_SYNCED_EVENT, handleRemoteState);
     return () => {
       stopSync();
+      stopAuth();
       window.removeEventListener(APP_STATE_SYNCED_EVENT, handleRemoteState);
       if (toastTimerRef.current) {
         window.clearTimeout(toastTimerRef.current);
@@ -218,8 +230,9 @@ export default function App() {
 
   const handleLockApp = useCallback(() => {
     void logoutAdminOnServer();
+    void signOutCloudAdmin();
     setAnswers({});
-    setIsAdmin(false);
+    setServerIsAdmin(false);
     setAdminModalOpen(false);
     setMusicSettingsOpen(false);
     setMenuOpen(false);
@@ -971,12 +984,15 @@ export default function App() {
       <AdminPanelModal
         open={adminModalOpen}
         isAdmin={isAdmin}
+        isCloudAdmin={isCloudAdmin}
+        cloudAdminEmail={cloudAdminEmail}
         initialTab={adminInitialTab}
         onClose={() => setAdminModalOpen(false)}
-        onLoginSuccess={() => setIsAdmin(true)}
+        onLoginSuccess={() => setServerIsAdmin(true)}
         onLogout={() => {
           void logoutAdminOnServer();
-          setIsAdmin(false);
+          void signOutCloudAdmin();
+          setServerIsAdmin(false);
           showToast('Admin mode locked 🔒');
         }}
         onNavigate={navigatePage}

@@ -75,10 +75,17 @@ import {
 } from '../utils/notificationService';
 import {GiftPageId} from './HubPage';
 import {AdminPhotoManager} from './AdminPhotoManager';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  signInCloudAdminWithGoogle,
+  signOutCloudAdmin,
+} from '../firebase/firestoreSync';
 
 interface AdminPanelModalProps {
   open: boolean;
   isAdmin: boolean;
+  isCloudAdmin?: boolean;
+  cloudAdminEmail?: string | null;
   initialTab?: 'controls' | 'photos' | 'questions' | 'specialDays' | 'security';
   onClose: () => void;
   onLoginSuccess: () => void;
@@ -96,6 +103,8 @@ interface AdminPanelModalProps {
 export function AdminPanelModal({
   open,
   isAdmin,
+  isCloudAdmin = false,
+  cloudAdminEmail = null,
   initialTab = 'controls',
   onClose,
   onLoginSuccess,
@@ -132,6 +141,8 @@ export function AdminPanelModal({
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [verifying, setVerifying] = useState(false);
+  const [cloudConnecting, setCloudConnecting] = useState(false);
+  const [cloudError, setCloudError] = useState('');
   const [needsSetup, setNeedsSetup] = useState(false);
   const [setupPin, setSetupPin] = useState('7890');
 
@@ -300,6 +311,26 @@ export function AdminPanelModal({
     setLoginError('');
     onLoginSuccess();
     onToast('Admin panel unlocked · Cross-device sync active 🔐');
+  };
+
+  const handleConnectGoogleCloud = async () => {
+    setCloudError('');
+    setLoginError('');
+    setCloudConnecting(true);
+    const res = await signInCloudAdminWithGoogle();
+    setCloudConnecting(false);
+    if (!res.ok) {
+      const msg = res.error || 'Could not connect Google Cloud Sync.';
+      setCloudError(msg);
+      if (!isAdmin) setLoginError(msg);
+      return;
+    }
+    onToast('Live all-device Cloud Sync connected! ☁️✨');
+  };
+
+  const handleDisconnectGoogleCloud = async () => {
+    await signOutCloudAdmin();
+    onToast('Cloud Sync disconnected.');
   };
 
   const handleWelcomeAudioPick = (e: ChangeEvent<HTMLInputElement>) => {
@@ -669,8 +700,38 @@ export function AdminPanelModal({
         </div>
 
         {!isAdmin ? (
-          /* Admin Login / First-Run Setup Form with Password Hide / Unhide */
+          /* Admin Login / First-Run Setup Form with Password Hide / Unhide + Google Live Cloud Sync */
           <form onSubmit={(e) => void handleLoginSubmit(e)} className="mt-5">
+            <div className="mb-4 rounded-2xl border border-[#f2c8d8] bg-[#fff5f9] p-3.5">
+              <p className="text-xs font-semibold text-[#6a2c48]">
+                Recommended · Live Sync Across All Devices
+              </p>
+              <p className="mt-1 text-[11px] leading-relaxed text-[#7f4e64]">
+                Sign in with Google ({BOOTSTRAPPED_ADMIN_EMAIL}) to edit from any device and push updates live to every device (including GitHub Pages).
+              </p>
+              <button
+                type="button"
+                disabled={cloudConnecting}
+                onClick={() => void handleConnectGoogleCloud()}
+                className="mt-3 inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-5 text-xs font-semibold text-white shadow-[0_6px_16px_rgba(201,59,107,0.24)] transition-transform hover:-translate-y-0.5 disabled:opacity-60"
+              >
+                <ShieldCheck className="h-4 w-4" />
+                <span>
+                  {cloudConnecting
+                    ? 'Connecting Google...'
+                    : 'Sign in with Google (All-Device Sync)'}
+                </span>
+              </button>
+            </div>
+
+            <div className="relative my-4 flex items-center justify-center">
+              <span className="h-px w-full bg-[#f3d4e0]" aria-hidden="true" />
+              <span className="shrink-0 bg-[#fffdfd] px-3 text-[11px] font-medium text-[#ad778e]">
+                or use server password
+              </span>
+              <span className="h-px w-full bg-[#f3d4e0]" aria-hidden="true" />
+            </div>
+
             <p className="text-sm leading-relaxed text-[#7f4e64]">
               {needsSetup
                 ? 'First-time setup: create a strong admin password (at least 6 characters) and a 4-digit app unlock PIN. They are hashed and stored securely on the server.'
@@ -779,6 +840,52 @@ export function AdminPanelModal({
         ) : (
           /* Authenticated Admin Panel */
           <div className="mt-5">
+            {/* Live Cross-Device Cloud Sync Banner */}
+            <div
+              className={`mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 text-xs ${
+                isCloudAdmin
+                  ? 'border-[#bde6cd] bg-[#f2fcf6] text-[#1f633a]'
+                  : 'border-[#f4c9a8] bg-[#fff8f2] text-[#8a4319]'
+              }`}
+            >
+              <div className="min-w-0">
+                <p className="font-semibold">
+                  {isCloudAdmin
+                    ? 'Live All-Device Cloud Sync Active ✓'
+                    : 'Connect Google for Live All-Device Sync'}
+                </p>
+                <p className="mt-0.5 truncate text-[11px] opacity-90">
+                  {isCloudAdmin
+                    ? `Updates push immediately to every device (${cloudAdminEmail ?? BOOTSTRAPPED_ADMIN_EMAIL}).`
+                    : `Sign in with ${BOOTSTRAPPED_ADMIN_EMAIL} so edits update on every phone & browser instantly.`}
+                </p>
+                {cloudError ? (
+                  <p className="mt-1 text-[11px] font-medium text-[#c93b6b]">
+                    {cloudError}
+                  </p>
+                ) : null}
+              </div>
+
+              {isCloudAdmin ? (
+                <button
+                  type="button"
+                  onClick={() => void handleDisconnectGoogleCloud()}
+                  className="shrink-0 cursor-pointer rounded-full border border-[#a8d9bc] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#1f633a] hover:bg-[#eaf9f0]"
+                >
+                  Disconnect
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={cloudConnecting}
+                  onClick={() => void handleConnectGoogleCloud()}
+                  className="shrink-0 cursor-pointer rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-3.5 py-1.5 text-[11px] font-semibold text-white shadow-sm disabled:opacity-60"
+                >
+                  {cloudConnecting ? 'Connecting...' : 'Connect Google'}
+                </button>
+              )}
+            </div>
+
             {/* Segmented Tab Switcher (wraps cleanly on Android mobile so all tabs stay visible) */}
             <div className="mb-5 grid grid-cols-2 gap-1.5 rounded-2xl border border-[#f2c8d8] bg-[#fff7fa] p-1.5 sm:flex sm:flex-wrap sm:items-center">
               <button

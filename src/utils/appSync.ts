@@ -14,6 +14,12 @@ import {
   type SpecialDaysSettings,
 } from './loveCalendar';
 import {PHOTO_LIBRARY_CHANGED_EVENT} from './photoDb';
+import {
+  getCurrentFirebaseUser,
+  isFirebaseAdminUser,
+  pushPatchToFirestore,
+  subscribeToSharedAppState,
+} from '../firebase/firestoreSync';
 
 export const APP_STATE_SYNCED_EVENT = 'sweetheart:app-state-synced';
 export const AUDIO_LIBRARY_SYNC_EVENT = 'sweetheart:audio-library-sync';
@@ -55,7 +61,9 @@ export type SharedAppStatePatch = Partial<
 >;
 
 let currentAdminToken = '';
-let lastKnownVersion = -1;
+let lastKnownServerVersion = -1;
+let lastKnownFirestoreVersion = -1;
+let lastKnownFirestoreUpdatedAt = -1;
 
 export function getAdminToken(): string {
   return currentAdminToken;
@@ -81,11 +89,24 @@ function getAuthHeaders(): Record<string, string> {
 
 export async function applyRemoteSharedState(
   state: SharedAppStatePayload,
+  source: 'server' | 'firestore' = 'server',
 ): Promise<void> {
   if (!state || typeof state !== 'object') return;
-  if (typeof state.version === 'number') {
-    if (state.version < lastKnownVersion) return;
-    lastKnownVersion = state.version;
+  if (source === 'firestore') {
+    const incomingVer = typeof state.version === 'number' ? state.version : 0;
+    const incomingTs = typeof state.updatedAt === 'number' ? state.updatedAt : 0;
+    if (
+      incomingVer < lastKnownFirestoreVersion ||
+      (incomingVer === lastKnownFirestoreVersion &&
+        incomingTs <= lastKnownFirestoreUpdatedAt)
+    ) {
+      return;
+    }
+    lastKnownFirestoreVersion = incomingVer;
+    lastKnownFirestoreUpdatedAt = incomingTs;
+  } else if (typeof state.version === 'number') {
+    if (state.version < lastKnownServerVersion) return;
+    lastKnownServerVersion = state.version;
   }
 
   let diaryChanged = false;
@@ -141,13 +162,13 @@ export async function applyRemoteSharedState(
 export async function fetchAndApplySharedState(): Promise<SharedAppStatePayload | null> {
   try {
     const res = await fetch('/api/app-state', {cache: 'no-store'});
-    if (!res.ok) return null;
+    if (!res.ok || !isJsonContentType(res)) return null;
     const data = (await res.json()) as {
       ok?: boolean;
       state?: SharedAppStatePayload;
     };
     if (!data?.ok || !data.state) return null;
-    await applyRemoteSharedState(data.state);
+    await applyRemoteSharedState(data.state, 'server');
     return data.state;
   } catch {
     return null;
@@ -156,42 +177,78 @@ export async function fetchAndApplySharedState(): Promise<SharedAppStatePayload 
 
 export async function pushSharedStatePatch(
   patch: SharedAppStatePatch,
-): Promise<{ok: boolean; synced: boolean; error?: string}> {
-  if (!currentAdminToken) {
+): Promise<{ok: boolean; synced: boolean; cloudSynced?: boolean; error?: string}> {
+  const hasCloudAdmin = isFirebaseAdminUser(getCurrentFirebaseUser());
+  const hasServerAdmin = Boolean(currentAdminToken);
+
+  if (!hasCloudAdmin && !hasServerAdmin) {
     return {ok: false, synced: false, error: 'Admin session not active.'};
   }
-  try {
-    const res = await fetch('/api/app-state', {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAuthHeaders(),
-      },
-      body: JSON.stringify(patch),
-    });
-    const data = (await res.json().catch(() => ({}))) as {
-      ok?: boolean;
-      state?: SharedAppStatePayload;
-      error?: string;
-    };
-    if (!res.ok || !data?.ok) {
-      return {
-        ok: false,
-        synced: false,
-        error: data?.error || 'Could not sync update to server.',
-      };
+
+  let cloudOk = false;
+  let cloudError: string | undefined;
+  if (hasCloudAdmin) {
+    const cloudRes = await pushPatchToFirestore(
+      patch,
+      Math.max(0, lastKnownFirestoreVersion),
+    );
+    if (cloudRes.ok) {
+      cloudOk = true;
+      if (typeof cloudRes.version === 'number') {
+        lastKnownFirestoreVersion = Math.max(
+          lastKnownFirestoreVersion,
+          cloudRes.version,
+        );
+      }
+    } else {
+      cloudError = cloudRes.error;
     }
-    if (data.state && typeof data.state.version === 'number') {
-      lastKnownVersion = Math.max(lastKnownVersion, data.state.version);
-    }
-    return {ok: true, synced: true};
-  } catch {
-    return {
-      ok: false,
-      synced: false,
-      error: 'Saved locally — server unavailable right now.',
-    };
   }
+
+  let serverOk = false;
+  let serverError: string | undefined;
+  if (hasServerAdmin) {
+    try {
+      const res = await fetch('/api/app-state', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify(patch),
+      });
+      if (isJsonContentType(res)) {
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          state?: SharedAppStatePayload;
+          error?: string;
+        };
+        if (res.ok && data?.ok) {
+          serverOk = true;
+          if (data.state && typeof data.state.version === 'number') {
+            lastKnownServerVersion = Math.max(
+              lastKnownServerVersion,
+              data.state.version,
+            );
+          }
+        } else {
+          serverError = data?.error || 'Could not sync update to server.';
+        }
+      }
+    } catch {
+      serverError = 'Saved locally — server unavailable right now.';
+    }
+  }
+
+  if (cloudOk || serverOk) {
+    return {ok: true, synced: true, cloudSynced: cloudOk};
+  }
+  return {
+    ok: false,
+    synced: false,
+    cloudSynced: false,
+    error: cloudError || serverError || 'Could not sync update.',
+  };
 }
 
 export async function checkAdminSetupStatus(): Promise<{
@@ -417,6 +474,7 @@ export function startRealtimeSync(): () => void {
   let stopped = false;
   let eventSource: EventSource | null = null;
   let reconnectTimer: number | null = null;
+  let serverSyncAvailable = true;
 
   const triggerPhotoRefresh = () => {
     window.dispatchEvent(new Event(PHOTO_LIBRARY_CHANGED_EVENT));
@@ -430,8 +488,15 @@ export function startRealtimeSync(): () => void {
     window.dispatchEvent(new Event(PUSH_HISTORY_SYNC_EVENT));
   };
 
+  // Real-time Firebase Firestore cross-device listener (works on ALL hosts, including GitHub Pages!)
+  const unsubscribeFirestore = subscribeToSharedAppState((remoteState) => {
+    void applyRemoteSharedState(remoteState, 'firestore');
+  });
+
   const connect = () => {
-    if (stopped || typeof EventSource === 'undefined') return;
+    if (stopped || !serverSyncAvailable || typeof EventSource === 'undefined') {
+      return;
+    }
     try {
       eventSource = new EventSource('/api/sync/stream');
       eventSource.onmessage = (event) => {
@@ -443,14 +508,14 @@ export function startRealtimeSync(): () => void {
           };
           if (payload.type === 'state') {
             if (payload.state) {
-              void applyRemoteSharedState(payload.state);
+              void applyRemoteSharedState(payload.state, 'server');
             } else {
               void fetchAndApplySharedState();
             }
           } else if (payload.type === 'connected') {
             if (
               typeof payload.version === 'number' &&
-              payload.version > lastKnownVersion
+              payload.version > lastKnownServerVersion
             ) {
               void fetchAndApplySharedState();
             }
@@ -468,7 +533,7 @@ export function startRealtimeSync(): () => void {
       eventSource.onerror = () => {
         eventSource?.close();
         eventSource = null;
-        if (!stopped && !reconnectTimer) {
+        if (!stopped && serverSyncAvailable && !reconnectTimer) {
           reconnectTimer = window.setTimeout(() => {
             reconnectTimer = null;
             connect();
@@ -481,22 +546,29 @@ export function startRealtimeSync(): () => void {
   };
 
   const syncAllOnFocus = () => {
-    if (document.visibilityState === 'visible') {
+    if (document.visibilityState === 'visible' && serverSyncAvailable) {
       void fetchAndApplySharedState();
       triggerPhotoRefresh();
       triggerAudioRefresh();
     }
   };
 
-  // Initial fetch + live SSE subscription
-  void fetchAndApplySharedState();
-  connect();
+  // Probe server once; only open SSE if backend exists (avoids error spam on GitHub Pages)
+  void fetchAndApplySharedState().then((state) => {
+    if (stopped) return;
+    if (state) {
+      connect();
+    } else {
+      serverSyncAvailable = false;
+    }
+  });
 
   window.addEventListener('online', syncAllOnFocus);
   document.addEventListener('visibilitychange', syncAllOnFocus);
 
   return () => {
     stopped = true;
+    unsubscribeFirestore();
     if (reconnectTimer) {
       window.clearTimeout(reconnectTimer);
       reconnectTimer = null;
