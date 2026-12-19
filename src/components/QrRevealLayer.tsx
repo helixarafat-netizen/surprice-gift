@@ -33,7 +33,17 @@ export function QrRevealLayer() {
 
   const appUrl = useMemo(() => {
     if (typeof window === 'undefined') return '';
-    return window.location.origin;
+    const origin = window.location.origin;
+    try {
+      const parsed = new URL(origin);
+      if (parsed.hostname.startsWith('ais-dev-')) {
+        parsed.hostname = parsed.hostname.replace(/^ais-dev-/, 'ais-pre-');
+        return parsed.origin;
+      }
+    } catch {
+      // Fallback to raw origin
+    }
+    return origin;
   }, []);
 
   const displayUrl = useMemo(() => {
