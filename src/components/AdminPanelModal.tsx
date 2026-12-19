@@ -22,7 +22,6 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
-  Smartphone,
   Sparkles,
   Trash2,
   Upload,
@@ -80,6 +79,7 @@ import {
 } from '../utils/notificationService';
 import {GiftPageId} from './HubPage';
 import {AdminPhotoManager} from './AdminPhotoManager';
+import {AdminGlobalControlPanel} from './AdminGlobalControlPanel';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   signInCloudAdminWithEmailPassword,
@@ -2345,69 +2345,42 @@ export function AdminPanelModal({
                   ) : null}
                 </form>
 
-                <div className="space-y-3 rounded-2xl border border-[#f2c8d8] bg-[#fff7fb] p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#5e2942]">
-                        <Smartphone className="h-4 w-4 text-[#c93b6b]" />
-                        <span>All-Device Remote Control</span>
-                      </h3>
-                      <p className="mt-1 text-xs leading-relaxed text-[#8f5770]">
-                        Force every open phone or laptop to clear stale cache and load the latest version — or lock and sign out all other devices immediately.
-                      </p>
-                    </div>
+                <AdminGlobalControlPanel
+                  isCloudAdmin={isCloudAdmin}
+                  onToast={onToast}
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#f2c8d8] bg-[#fff7fb] px-4 py-3">
+                  <div>
+                    <p className="text-xs font-semibold text-[#5e2942]">
+                      Quick Device Actions
+                    </p>
+                    <p className="text-[11px] text-[#8f5770]">
+                      Reload this browser cleanly or lock all other sessions right away.
+                    </p>
                   </div>
-
                   <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={refreshingDevices || !isCloudAdmin}
-                      onClick={() => void handleForceRefreshAllDevices()}
-                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-4 text-xs font-semibold text-white shadow-sm transition-transform hover:-translate-y-0.5 disabled:opacity-50"
-                    >
-                      <RefreshCw
-                        className={`h-3.5 w-3.5 ${refreshingDevices ? 'animate-spin' : ''}`}
-                      />
-                      <span>
-                        {refreshingDevices
-                          ? 'Refreshing Devices...'
-                          : 'Hard Refresh All Other Devices'}
-                      </span>
-                    </button>
-
                     <button
                       type="button"
                       disabled={lockingDevices || !isCloudAdmin}
                       onClick={() => void handleForceLockAllDevices()}
-                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[#e39db8] bg-white px-4 text-xs font-semibold text-[#b8295c] hover:bg-[#ffeef5] disabled:opacity-50"
+                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[#e39db8] bg-white px-3 text-[11px] font-semibold text-[#b8295c] hover:bg-[#ffeef5] disabled:opacity-50"
                     >
-                      <Lock className="h-3.5 w-3.5" />
-                      <span>
-                        {lockingDevices
-                          ? 'Locking Devices...'
-                          : 'Lock & Refresh All Other Devices'}
-                      </span>
+                      <Lock className="h-3 w-3" />
+                      <span>{lockingDevices ? 'Locking...' : 'Lock Others'}</span>
                     </button>
-
                     <button
                       type="button"
                       onClick={handleHardRefreshThisDevice}
-                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[#f2c8d8] bg-white px-4 text-xs font-semibold text-[#7d3655] hover:border-[#df6798] hover:text-[#b8295c]"
+                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[#f2c8d8] bg-white px-3 text-[11px] font-semibold text-[#7d3655] hover:border-[#df6798] hover:text-[#b8295c]"
                     >
-                      <RotateCcw className="h-3.5 w-3.5" />
+                      <RotateCcw className="h-3 w-3" />
                       <span>Hard Refresh This Device</span>
                     </button>
                   </div>
-
-                  {!isCloudAdmin ? (
-                    <p className="text-[11px] font-medium text-[#8a4319]">
-                      Sign in with the owner account ({BOOTSTRAPPED_ADMIN_EMAIL}) via Google or Email &amp; App Password to enable remote control of other devices.
-                    </p>
-                  ) : null}
-
                   {deviceActionMessage ? (
                     <p
-                      className={`text-xs font-medium ${
+                      className={`w-full text-xs font-medium ${
                         deviceActionMessage.type === 'ok'
                           ? 'text-[#2b7a4b]'
                           : 'text-[#c93b6b]'

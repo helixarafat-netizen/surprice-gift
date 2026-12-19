@@ -18,6 +18,34 @@
           "type": "integer",
           "description": "Optional counter bumped when server-hosted photos or audio change."
         },
+        "app_config_version": {
+          "type": "integer",
+          "description": "Monotonic version incremented whenever app configuration/settings change."
+        },
+        "content_version": {
+          "type": "integer",
+          "description": "Monotonic version incremented whenever admin-managed content is added, edited, or deleted."
+        },
+        "global_reset_version": {
+          "type": "integer",
+          "description": "Monotonic version incremented on RESET ALL DEVICES to invalidate local caches, revoke sessions, and force re-login."
+        },
+        "session_version": {
+          "type": "integer",
+          "description": "Monotonic security session version incremented on global logout or reset to invalidate all prior sessions."
+        },
+        "clear_cache_version": {
+          "type": "integer",
+          "description": "Monotonic counter incremented to clear cached app data across all devices."
+        },
+        "force_update_version": {
+          "type": "integer",
+          "description": "Monotonic counter incremented to force all devices to check versions and reload latest build/config."
+        },
+        "content_reset_version": {
+          "type": "integer",
+          "description": "Monotonic counter incremented when old admin-managed content is wiped/reset globally."
+        },
         "forceRefreshVersion": {
           "type": "integer",
           "description": "Monotonic counter incremented by admin to force all connected devices to clear stale cache and hard-reload."
@@ -92,6 +120,22 @@
       },
       "required": ["version", "updatedAt"]
     },
+    "DeviceRecord": {
+      "title": "DeviceRecord",
+      "description": "Non-PII active device heartbeat record visible only to verified admins. Contains no emails, IP addresses, or auth tokens.",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "maxLength": 80 },
+        "platform": { "type": "string", "maxLength": 40 },
+        "role": { "type": "string", "enum": ["admin", "viewer"] },
+        "sessionVersion": { "type": "integer" },
+        "appVersion": { "type": "integer" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "isOnline": { "type": "boolean" }
+      },
+      "required": ["deviceId", "label", "platform", "role", "sessionVersion", "appVersion", "lastSeenAt", "isOnline"]
+    },
     "AdminUser": {
       "title": "AdminUser",
       "description": "Optional extra admin UID allowlist document managed via Firebase Console.",
@@ -107,6 +151,10 @@
     "/appState/{docId}": {
       "schema": { "$ref": "#/entities/SharedAppState" },
       "description": "Single shared keepsake config document (docId = 'shared'). Publicly readable (non-PII) for live viewer sync; strictly admin-writable."
+    },
+    "/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/DeviceRecord" },
+      "description": "Non-PII active device heartbeat records. Admin-only read/list/delete; schema-validated heartbeat writes with role verification."
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminUser" },

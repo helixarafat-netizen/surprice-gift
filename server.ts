@@ -32,9 +32,13 @@ const PHOTO_AUDIO_DIR = path.join(DATA_DIR, 'photo-audio-files');
 const TMP_CHUNKS_DIR = path.join(DATA_DIR, 'tmp-chunks');
 const APP_STATE_PATH = path.join(DATA_DIR, 'app-state.json');
 const APP_SECRETS_PATH = path.join(DATA_DIR, 'app-secrets.json');
+const DEVICES_PATH = path.join(DATA_DIR, 'devices.json');
 
 const ADMIN_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_ADMIN_SESSIONS = 32;
+const MAX_DEVICES = 100;
+const DEVICE_ACTIVE_WINDOW_MS = 5 * 60 * 1000;
+const DEVICE_PRUNE_AFTER_MS = 24 * 60 * 60 * 1000;
 const MAX_SYNC_CLIENTS = 100;
 const MAX_PUSH_SUBSCRIPTIONS = 50;
 const MAX_IMAGE_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -194,10 +198,21 @@ const adminLoginLimiter = createRateLimiter(8, 15 * 60 * 1000);
 const pinVerifyLimiter = createRateLimiter(10, 15 * 60 * 1000);
 const pushTestLimiter = createRateLimiter(10, 5 * 60 * 1000);
 const pushSubscribeLimiter = createRateLimiter(20, 10 * 60 * 1000);
+const deviceHeartbeatLimiter = createRateLimiter(60, 5 * 60 * 1000);
 
 interface SharedAppState {
   version: number;
   updatedAt: number;
+  app_config_version: number;
+  content_version: number;
+  global_reset_version: number;
+  session_version: number;
+  clear_cache_version: number;
+  force_update_version: number;
+  content_reset_version: number;
+  forceRefreshVersion?: number;
+  forceLockVersion?: number;
+  deletedPhotoIds?: string[];
   homeConfig?: {eyebrow: string; heading: string; subtitle: string};
   welcomeCelebrationConfig?: {
     eyebrow: string;
@@ -241,6 +256,44 @@ interface SharedAppState {
     content: string;
     updatedAt: number;
   }>;
+}
+
+interface AdminSessionMeta {
+  sessionId: string;
+  expiry: number;
+  sessionVersion: number;
+  deviceId: string;
+  label: string;
+  platform: string;
+  createdAt: number;
+  lastActiveAt: number;
+}
+
+interface DeviceRecord {
+  deviceId: string;
+  label: string;
+  platform: string;
+  role: 'admin' | 'viewer';
+  sessionVersion: number;
+  appVersion: number;
+  lastSeenAt: number;
+  isOnline: boolean;
+}
+
+function getVersionSummary(state: SharedAppState) {
+  return {
+    version: state.version,
+    app_config_version: state.app_config_version,
+    content_version: state.content_version,
+    global_reset_version: state.global_reset_version,
+    session_version: state.session_version,
+    clear_cache_version: state.clear_cache_version,
+    force_update_version: state.force_update_version,
+    content_reset_version: state.content_reset_version,
+    forceRefreshVersion: state.forceRefreshVersion ?? 0,
+    forceLockVersion: state.forceLockVersion ?? 0,
+    updatedAt: state.updatedAt,
+  };
 }
 
 interface AppSecretsStore {
@@ -379,8 +432,18 @@ function buildDefaultAppState(): SharedAppState {
   ];
 
   return {
-    version: 0,
+    version: 1,
     updatedAt: Date.now(),
+    app_config_version: 1,
+    content_version: 1,
+    global_reset_version: 0,
+    session_version: 1,
+    clear_cache_version: 0,
+    force_update_version: 0,
+    content_reset_version: 0,
+    forceRefreshVersion: 0,
+    forceLockVersion: 0,
+    deletedPhotoIds: [],
     homeConfig: {
       eyebrow: 'A special little place',
       heading: 'WELLCOME ANISHA MADAM 💗',
@@ -480,6 +543,13 @@ function buildDefaultAppState(): SharedAppState {
   };
 }
 
+function toNonNegInt(val: unknown, fallback: number): number {
+  if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+    return Math.trunc(val);
+  }
+  return fallback;
+}
+
 function readAppState(): SharedAppState {
   ensureAudioDirs();
   const defaults = buildDefaultAppState();
@@ -488,9 +558,29 @@ function readAppState(): SharedAppState {
       const parsed = JSON.parse(
         fs.readFileSync(APP_STATE_PATH, 'utf-8'),
       ) as Partial<SharedAppState>;
+      const safeDeletedPhotoIds = Array.isArray(parsed.deletedPhotoIds)
+        ? Array.from(
+            new Set(
+              parsed.deletedPhotoIds.filter(
+                (id): id is string =>
+                  typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id),
+              ),
+            ),
+          ).slice(-200)
+        : [];
       return {
-        version: typeof parsed.version === 'number' ? parsed.version : 0,
+        version: toNonNegInt(parsed.version, 1),
         updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+        app_config_version: toNonNegInt(parsed.app_config_version, 1),
+        content_version: toNonNegInt(parsed.content_version, 1),
+        global_reset_version: toNonNegInt(parsed.global_reset_version, 0),
+        session_version: toNonNegInt(parsed.session_version, 1),
+        clear_cache_version: toNonNegInt(parsed.clear_cache_version, 0),
+        force_update_version: toNonNegInt(parsed.force_update_version, 0),
+        content_reset_version: toNonNegInt(parsed.content_reset_version, 0),
+        forceRefreshVersion: toNonNegInt(parsed.forceRefreshVersion, 0),
+        forceLockVersion: toNonNegInt(parsed.forceLockVersion, 0),
+        deletedPhotoIds: safeDeletedPhotoIds,
         homeConfig: parsed.homeConfig || defaults.homeConfig,
         welcomeCelebrationConfig:
           parsed.welcomeCelebrationConfig || defaults.welcomeCelebrationConfig,
@@ -522,11 +612,80 @@ function saveAppState(state: SharedAppState): void {
   fs.writeFileSync(APP_STATE_PATH, JSON.stringify(state, null, 2), 'utf-8');
 }
 
+function readDevices(): DeviceRecord[] {
+  ensureAudioDirs();
+  if (!fs.existsSync(DEVICES_PATH)) return [];
+  try {
+    const raw = JSON.parse(fs.readFileSync(DEVICES_PATH, 'utf-8')) as unknown;
+    if (!Array.isArray(raw)) return [];
+    const cutoff = Date.now() - DEVICE_PRUNE_AFTER_MS;
+    return raw
+      .filter(
+        (item): item is DeviceRecord =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as DeviceRecord).deviceId === 'string' &&
+          /^[a-zA-Z0-9_-]{1,128}$/.test((item as DeviceRecord).deviceId) &&
+          typeof (item as DeviceRecord).lastSeenAt === 'number' &&
+          (item as DeviceRecord).lastSeenAt >= cutoff,
+      )
+      .slice(0, MAX_DEVICES);
+  } catch {
+    return [];
+  }
+}
+
+function saveDevices(devices: DeviceRecord[]): void {
+  ensureAudioDirs();
+  const pruned = devices
+    .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
+    .slice(0, MAX_DEVICES);
+  fs.writeFileSync(DEVICES_PATH, JSON.stringify(pruned, null, 2), 'utf-8');
+}
+
+function sanitizeDeviceId(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return /^[a-zA-Z0-9_-]{6,128}$/.test(trimmed) ? trimmed : '';
+}
+
+function sanitizeDeviceMeta(req: Request): {
+  deviceId: string;
+  label: string;
+  platform: string;
+} {
+  const body = (req.body || {}) as Record<string, unknown>;
+  const deviceId =
+    sanitizeDeviceId(body.deviceId) ||
+    `dev-${crypto.randomBytes(6).toString('hex')}`;
+  const rawLabel =
+    typeof body.label === 'string' ? body.label.trim().slice(0, 80) : '';
+  const rawPlatform =
+    typeof body.platform === 'string' ? body.platform.trim().slice(0, 40) : '';
+  const ua = (req.header('user-agent') || '').toLowerCase();
+  const guessedPlatform = ua.includes('android')
+    ? 'Android'
+    : ua.includes('iphone') || ua.includes('ipad')
+      ? 'iOS'
+      : ua.includes('windows')
+        ? 'Windows'
+        : ua.includes('mac')
+          ? 'macOS'
+          : ua.includes('linux')
+            ? 'Linux'
+            : 'Browser';
+  return {
+    deviceId,
+    label: rawLabel || `${guessedPlatform} Device`,
+    platform: rawPlatform || guessedPlatform,
+  };
+}
+
 const syncClients = new Set<Response>();
-const adminSessions = new Map<string, number>();
+const adminSessions = new Map<string, AdminSessionMeta>();
 
 function broadcastSyncEvent(
-  type: 'state' | 'photos' | 'audio' | 'push-history',
+  type: 'state' | 'photos' | 'audio' | 'push-history' | 'control' | 'reset' | 'devices',
   payload?: Record<string, unknown>,
 ): void {
   const frame = `data: ${JSON.stringify({type, ts: Date.now(), ...(payload || {})})}\n\n`;
@@ -547,10 +706,17 @@ function getBearerToken(req: Request): string {
   return (req.header('x-admin-token') || '').trim();
 }
 
-function issueAdminSession(): string {
+function issueAdminSession(meta?: {
+  deviceId?: string;
+  label?: string;
+  platform?: string;
+}): string {
   const now = Date.now();
-  for (const [tok, exp] of adminSessions) {
-    if (now > exp) adminSessions.delete(tok);
+  const currentSessionVersion = readAppState().session_version;
+  for (const [tok, info] of adminSessions) {
+    if (now > info.expiry || info.sessionVersion < currentSessionVersion) {
+      adminSessions.delete(tok);
+    }
   }
   while (adminSessions.size >= MAX_ADMIN_SESSIONS) {
     const oldest = adminSessions.keys().next().value;
@@ -558,8 +724,24 @@ function issueAdminSession(): string {
     else break;
   }
   const token = crypto.randomBytes(32).toString('hex');
-  adminSessions.set(token, now + ADMIN_SESSION_TTL_MS);
+  const sessionId = `sess_${crypto.randomBytes(6).toString('hex')}`;
+  adminSessions.set(token, {
+    sessionId,
+    expiry: now + ADMIN_SESSION_TTL_MS,
+    sessionVersion: currentSessionVersion,
+    deviceId: sanitizeDeviceId(meta?.deviceId) || 'unknown-device',
+    label: (meta?.label || 'Admin Browser').slice(0, 80),
+    platform: (meta?.platform || 'Browser').slice(0, 40),
+    createdAt: now,
+    lastActiveAt: now,
+  });
   return token;
+}
+
+function revokeAllAdminSessions(): number {
+  const count = adminSessions.size;
+  adminSessions.clear();
+  return count;
 }
 
 function revokeOtherAdminSessions(keepToken: string): void {
@@ -570,20 +752,70 @@ function revokeOtherAdminSessions(keepToken: string): void {
 
 function isValidAdminToken(token: string): boolean {
   if (!token || token.length < 32) return false;
-  const expiry = adminSessions.get(token);
-  if (!expiry) return false;
-  if (Date.now() > expiry) {
+  const info = adminSessions.get(token);
+  if (!info) return false;
+  const currentSessionVersion = readAppState().session_version;
+  if (Date.now() > info.expiry || info.sessionVersion < currentSessionVersion) {
     adminSessions.delete(token);
     return false;
   }
-  adminSessions.set(token, Date.now() + ADMIN_SESSION_TTL_MS);
+  info.expiry = Date.now() + ADMIN_SESSION_TTL_MS;
+  info.lastActiveAt = Date.now();
+  adminSessions.set(token, info);
   return true;
+}
+
+function listActiveAdminSessions() {
+  const now = Date.now();
+  const currentSessionVersion = readAppState().session_version;
+  const out: Array<{
+    sessionId: string;
+    deviceId: string;
+    label: string;
+    platform: string;
+    sessionVersion: number;
+    createdAt: number;
+    lastActiveAt: number;
+    expiresAt: number;
+  }> = [];
+  for (const [tok, info] of adminSessions) {
+    if (now > info.expiry || info.sessionVersion < currentSessionVersion) {
+      adminSessions.delete(tok);
+      continue;
+    }
+    out.push({
+      sessionId: info.sessionId,
+      deviceId: info.deviceId,
+      label: info.label,
+      platform: info.platform,
+      sessionVersion: info.sessionVersion,
+      createdAt: info.createdAt,
+      lastActiveAt: info.lastActiveAt,
+      expiresAt: info.expiry,
+    });
+  }
+  return out.sort((a, b) => b.lastActiveAt - a.lastActiveAt);
 }
 
 function requireAdminAuth(req: Request, res: Response): boolean {
   const token = getBearerToken(req);
   if (!isValidAdminToken(token)) {
     res.status(401).json({ok: false, error: 'Admin login required.'});
+    return false;
+  }
+  return true;
+}
+
+async function requireAuthorizedAdminAsync(
+  req: Request,
+  res: Response,
+): Promise<boolean> {
+  const authorized = await hasAuthorizedAdmin(req);
+  if (!authorized) {
+    res.status(401).json({
+      ok: false,
+      error: 'Authorized admin login required.',
+    });
     return false;
   }
   return true;
@@ -1241,7 +1473,7 @@ async function startServer() {
     syncClients.add(res);
     const currentState = readAppState();
     res.write(
-      `data: ${JSON.stringify({type: 'connected', version: currentState.version, ts: Date.now()})}\n\n`,
+      `data: ${JSON.stringify({type: 'connected', ...getVersionSummary(currentState), ts: Date.now()})}\n\n`,
     );
 
     const keepAlive = setInterval(() => {
@@ -1259,6 +1491,270 @@ async function startServer() {
     });
   });
 
+  // Public version-control endpoint for automatic global update detection
+  app.get('/api/sync/versions', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const state = readAppState();
+    res.json({
+      ok: true,
+      ...getVersionSummary(state),
+      lastSyncAt: state.updatedAt,
+      connectedStreams: syncClients.size,
+    });
+  });
+
+  // Non-PII device heartbeat endpoint (role is strictly verified server-side)
+  app.post('/api/devices/heartbeat', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const rate = deviceHeartbeatLimiter.check(req);
+    if (!rate.allowed) {
+      res.status(429).json({ok: false, error: 'Too many heartbeats.'});
+      return;
+    }
+    deviceHeartbeatLimiter.recordHit(req);
+
+    const meta = sanitizeDeviceMeta(req);
+    const isAuthAdmin = await hasAuthorizedAdmin(req);
+    const state = readAppState();
+    const rawBody = (req.body || {}) as Record<string, unknown>;
+    const reportedSessionVersion = toNonNegInt(
+      rawBody.sessionVersion,
+      state.session_version,
+    );
+    const reportedAppVersion = toNonNegInt(rawBody.appVersion, state.version);
+    const now = Date.now();
+
+    const devices = readDevices();
+    const idx = devices.findIndex((d) => d.deviceId === meta.deviceId);
+    const record: DeviceRecord = {
+      deviceId: meta.deviceId,
+      label: meta.label,
+      platform: meta.platform,
+      role: isAuthAdmin ? 'admin' : 'viewer',
+      sessionVersion: reportedSessionVersion,
+      appVersion: reportedAppVersion,
+      lastSeenAt: now,
+      isOnline: rawBody.isOnline !== false,
+    };
+    if (idx >= 0) {
+      devices[idx] = record;
+    } else {
+      devices.unshift(record);
+    }
+    saveDevices(devices);
+    res.json({
+      ok: true,
+      deviceId: record.deviceId,
+      role: record.role,
+      versions: getVersionSummary(state),
+    });
+  });
+
+  // Protected Admin Global Control Dashboard APIs
+  app.get('/api/admin/devices', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!(await requireAuthorizedAdminAsync(req, res))) return;
+    const now = Date.now();
+    const allDevices = readDevices();
+    const activeDevices = allDevices.filter(
+      (d) => d.isOnline && now - d.lastSeenAt <= DEVICE_ACTIVE_WINDOW_MS,
+    );
+    const state = readAppState();
+    res.json({
+      ok: true,
+      activeDevices,
+      allDevices,
+      activeSessions: listActiveAdminSessions(),
+      versions: getVersionSummary(state),
+      lastSyncAt: state.updatedAt,
+      connectedStreams: syncClients.size,
+    });
+  });
+
+  app.delete('/api/admin/devices/:deviceId', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!(await requireAuthorizedAdminAsync(req, res))) return;
+    const deviceId = sanitizeDeviceId(req.params.deviceId);
+    if (!deviceId) {
+      res.status(400).json({ok: false, error: 'Invalid device ID.'});
+      return;
+    }
+    const next = readDevices().filter((d) => d.deviceId !== deviceId);
+    saveDevices(next);
+    broadcastSyncEvent('devices');
+    res.json({ok: true});
+  });
+
+  app.post('/api/admin/update-all-devices', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!(await requireAuthorizedAdminAsync(req, res))) return;
+    const current = readAppState();
+    const next: SharedAppState = {
+      ...current,
+      version: current.version + 1,
+      app_config_version: current.app_config_version + 1,
+      force_update_version: current.force_update_version + 1,
+      forceRefreshVersion: (current.forceRefreshVersion ?? 0) + 1,
+      updatedAt: Date.now(),
+    };
+    saveAppState(next);
+    broadcastSyncEvent('control', {
+      action: 'update-all',
+      ...getVersionSummary(next),
+    });
+    res.json({ok: true, versions: getVersionSummary(next)});
+  });
+
+  app.post('/api/admin/clear-global-cache', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!(await requireAuthorizedAdminAsync(req, res))) return;
+    const current = readAppState();
+    const next: SharedAppState = {
+      ...current,
+      version: current.version + 1,
+      clear_cache_version: current.clear_cache_version + 1,
+      updatedAt: Date.now(),
+    };
+    saveAppState(next);
+    broadcastSyncEvent('control', {
+      action: 'clear-cache',
+      ...getVersionSummary(next),
+    });
+    res.json({ok: true, versions: getVersionSummary(next)});
+  });
+
+  app.post('/api/admin/remove-old-content', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!(await requireAuthorizedAdminAsync(req, res))) return;
+    const current = readAppState();
+    const defaults = buildDefaultAppState();
+    const resetDeletedPhotos = Boolean(req.body?.resetDeletedPhotos);
+    const next: SharedAppState = {
+      ...defaults,
+      version: current.version + 1,
+      app_config_version: current.app_config_version + 1,
+      content_version: current.content_version + 1,
+      global_reset_version: current.global_reset_version,
+      session_version: current.session_version,
+      clear_cache_version: current.clear_cache_version + 1,
+      force_update_version: current.force_update_version + 1,
+      content_reset_version: current.content_reset_version + 1,
+      forceRefreshVersion: (current.forceRefreshVersion ?? 0) + 1,
+      forceLockVersion: current.forceLockVersion ?? 0,
+      deletedPhotoIds: resetDeletedPhotos ? [] : (current.deletedPhotoIds ?? []),
+      updatedAt: Date.now(),
+    };
+    saveAppState(next);
+    // Sync push scheduler defaults too
+    if (next.specialDaysSettings) {
+      store.settings = {
+        ...store.settings,
+        enabled: next.specialDaysSettings.notificationsEnabled,
+        notificationTime: next.specialDaysSettings.notificationTime,
+        birthdayTitle: next.specialDaysSettings.birthdayTitle,
+        birthdayMessage: next.specialDaysSettings.birthdayMessage,
+        anniversaryTitle: next.specialDaysSettings.anniversaryTitle,
+        anniversaryWishes: next.specialDaysSettings.anniversaryWishes,
+      };
+      saveStore(store);
+    }
+    broadcastSyncEvent('state', {
+      action: 'remove-old-content',
+      state: next,
+      ...getVersionSummary(next),
+    });
+    res.json({ok: true, state: next, versions: getVersionSummary(next)});
+  });
+
+  app.post('/api/admin/force-logout-all', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!(await requireAuthorizedAdminAsync(req, res))) return;
+    const current = readAppState();
+    const next: SharedAppState = {
+      ...current,
+      version: current.version + 1,
+      session_version: current.session_version + 1,
+      forceLockVersion: (current.forceLockVersion ?? 0) + 1,
+      updatedAt: Date.now(),
+    };
+    saveAppState(next);
+    const revokedSessions = revokeAllAdminSessions();
+    const devices = readDevices().map((d) => ({
+      ...d,
+      role: 'viewer' as const,
+    }));
+    saveDevices(devices);
+    broadcastSyncEvent('control', {
+      action: 'force-logout-all',
+      ...getVersionSummary(next),
+    });
+    res.json({
+      ok: true,
+      revokedSessions,
+      versions: getVersionSummary(next),
+    });
+  });
+
+  app.post('/api/admin/reset-all-devices', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!(await requireAuthorizedAdminAsync(req, res))) return;
+    const resetContent = Boolean(req.body?.resetContent);
+    const current = readAppState();
+    const defaults = buildDefaultAppState();
+    const nextBase: SharedAppState = resetContent ? defaults : current;
+    const next: SharedAppState = {
+      ...nextBase,
+      version: current.version + 1,
+      app_config_version: current.app_config_version + 1,
+      content_version: resetContent
+        ? current.content_version + 1
+        : current.content_version,
+      global_reset_version: current.global_reset_version + 1,
+      session_version: current.session_version + 1,
+      clear_cache_version: current.clear_cache_version + 1,
+      force_update_version: current.force_update_version + 1,
+      content_reset_version: resetContent
+        ? current.content_reset_version + 1
+        : current.content_reset_version,
+      forceRefreshVersion: (current.forceRefreshVersion ?? 0) + 1,
+      forceLockVersion: (current.forceLockVersion ?? 0) + 1,
+      deletedPhotoIds: resetContent ? [] : (current.deletedPhotoIds ?? []),
+      updatedAt: Date.now(),
+    };
+    saveAppState(next);
+    if (resetContent && next.specialDaysSettings) {
+      store.settings = {
+        ...store.settings,
+        enabled: next.specialDaysSettings.notificationsEnabled,
+        notificationTime: next.specialDaysSettings.notificationTime,
+        birthdayTitle: next.specialDaysSettings.birthdayTitle,
+        birthdayMessage: next.specialDaysSettings.birthdayMessage,
+        anniversaryTitle: next.specialDaysSettings.anniversaryTitle,
+        anniversaryWishes: next.specialDaysSettings.anniversaryWishes,
+      };
+      saveStore(store);
+    }
+    const revokedSessions = revokeAllAdminSessions();
+    const devices = readDevices().map((d) => ({
+      ...d,
+      role: 'viewer' as const,
+      isOnline: false,
+    }));
+    saveDevices(devices);
+    broadcastSyncEvent('reset', {
+      action: 'reset-all-devices',
+      resetContent,
+      ...getVersionSummary(next),
+    });
+    res.json({
+      ok: true,
+      resetContent,
+      revokedSessions,
+      versions: getVersionSummary(next),
+      state: next,
+    });
+  });
+
   // Public shared app config (excludes admin password hash and app PIN)
   app.get('/api/app-state', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -1266,15 +1762,41 @@ async function startServer() {
   });
 
   // Admin-authenticated shared app state update (syncs to all connected devices)
-  app.put('/api/app-state', (req: Request, res: Response) => {
-    if (!requireAdminAuth(req, res)) return;
+  app.put('/api/app-state', async (req: Request, res: Response) => {
+    if (!(await requireAuthorizedAdminAsync(req, res))) return;
     const body = (req.body || {}) as Partial<SharedAppState>;
     const current = readAppState();
+    const configChanged = Boolean(
+      body.homeConfig ||
+        body.welcomeCelebrationConfig ||
+        body.specialDaysSettings ||
+        Array.isArray(body.deletedPhotoIds),
+    );
+    const contentChanged = Boolean(
+      body.secretGiftConfig ||
+        Array.isArray(body.questions) ||
+        Array.isArray(body.loveLetters) ||
+        Array.isArray(body.diaryPages),
+    );
     const next: SharedAppState = {
       ...current,
       version: (current.version || 0) + 1,
+      app_config_version:
+        (current.app_config_version || 1) + (configChanged ? 1 : 0),
+      content_version:
+        (current.content_version || 1) + (contentChanged ? 1 : 0),
       updatedAt: Date.now(),
     };
+    if (Array.isArray(body.deletedPhotoIds)) {
+      next.deletedPhotoIds = Array.from(
+        new Set(
+          body.deletedPhotoIds.filter(
+            (id): id is string =>
+              typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id),
+          ),
+        ),
+      ).slice(-200);
+    }
 
     if (body.homeConfig && typeof body.homeConfig === 'object') {
       next.homeConfig = {
@@ -1442,8 +1964,12 @@ async function startServer() {
       adminPassHash: hashAdminPassword(password),
       appPin: pin,
     });
-    const token = issueAdminSession();
-    res.json({ok: true, token});
+    const token = issueAdminSession(sanitizeDeviceMeta(req));
+    res.json({
+      ok: true,
+      token,
+      sessionVersion: readAppState().session_version,
+    });
   });
 
   app.post('/api/auth/admin/login', (req: Request, res: Response) => {
@@ -1481,8 +2007,12 @@ async function startServer() {
       secrets.adminPassHash = hashAdminPassword(candidate);
       saveAppSecrets(secrets);
     }
-    const token = issueAdminSession();
-    res.json({ok: true, token});
+    const token = issueAdminSession(sanitizeDeviceMeta(req));
+    res.json({
+      ok: true,
+      token,
+      sessionVersion: readAppState().session_version,
+    });
   });
 
   app.post('/api/auth/admin/logout', (req: Request, res: Response) => {

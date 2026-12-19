@@ -125,6 +125,44 @@ service cloud.firestore {
         && (items.size() == 0 || isValidId(items[0]));
     }
 
+    function isValidDeviceRecord(data, deviceId) {
+      return data is map
+        && data.keys().hasAll([
+          'deviceId',
+          'label',
+          'platform',
+          'role',
+          'sessionVersion',
+          'appVersion',
+          'lastSeenAt',
+          'isOnline'
+        ])
+        && data.keys().hasOnly([
+          'deviceId',
+          'label',
+          'platform',
+          'role',
+          'sessionVersion',
+          'appVersion',
+          'lastSeenAt',
+          'isOnline'
+        ])
+        && data.deviceId == deviceId
+        && isValidId(data.deviceId)
+        && isBoundedString(data.label, 80)
+        && data.label.size() >= 1
+        && isBoundedString(data.platform, 40)
+        && data.platform.size() >= 1
+        && data.role in ['admin', 'viewer']
+        && (data.role == 'viewer' || isAdmin())
+        && data.sessionVersion is int
+        && data.sessionVersion >= 0
+        && data.appVersion is int
+        && data.appVersion >= 0
+        && data.lastSeenAt == request.time
+        && data.isOnline is bool;
+    }
+
     function isValidSharedState(data) {
       return data is map
         && data.keys().hasAll(['version', 'updatedAt'])
@@ -132,6 +170,13 @@ service cloud.firestore {
           'version',
           'updatedAt',
           'mediaRevision',
+          'app_config_version',
+          'content_version',
+          'global_reset_version',
+          'session_version',
+          'clear_cache_version',
+          'force_update_version',
+          'content_reset_version',
           'forceRefreshVersion',
           'forceLockVersion',
           'lockPinHash',
@@ -148,6 +193,13 @@ service cloud.firestore {
         && data.version >= 1
         && data.updatedAt == request.time
         && (!('mediaRevision' in data) || (data.mediaRevision is int && data.mediaRevision >= 0))
+        && (!('app_config_version' in data) || (data.app_config_version is int && data.app_config_version >= 0))
+        && (!('content_version' in data) || (data.content_version is int && data.content_version >= 0))
+        && (!('global_reset_version' in data) || (data.global_reset_version is int && data.global_reset_version >= 0))
+        && (!('session_version' in data) || (data.session_version is int && data.session_version >= 0))
+        && (!('clear_cache_version' in data) || (data.clear_cache_version is int && data.clear_cache_version >= 0))
+        && (!('force_update_version' in data) || (data.force_update_version is int && data.force_update_version >= 0))
+        && (!('content_reset_version' in data) || (data.content_reset_version is int && data.content_reset_version >= 0))
         && (!('forceRefreshVersion' in data) || (data.forceRefreshVersion is int && data.forceRefreshVersion >= 0))
         && (!('forceLockVersion' in data) || (data.forceLockVersion is int && data.forceLockVersion >= 0))
         && (!('lockPinHash' in data) || (data.lockPinHash is string && data.lockPinHash.size() == 64 && data.lockPinHash.matches('^[a-f0-9]{64}$')))
@@ -179,6 +231,13 @@ service cloud.firestore {
         && docId == 'shared'
         && isValidSharedState(incoming())
         && incoming().version >= existing().version
+        && (!('app_config_version' in incoming()) || !('app_config_version' in existing()) || incoming().app_config_version >= existing().app_config_version)
+        && (!('content_version' in incoming()) || !('content_version' in existing()) || incoming().content_version >= existing().content_version)
+        && (!('global_reset_version' in incoming()) || !('global_reset_version' in existing()) || incoming().global_reset_version >= existing().global_reset_version)
+        && (!('session_version' in incoming()) || !('session_version' in existing()) || incoming().session_version >= existing().session_version)
+        && (!('clear_cache_version' in incoming()) || !('clear_cache_version' in existing()) || incoming().clear_cache_version >= existing().clear_cache_version)
+        && (!('force_update_version' in incoming()) || !('force_update_version' in existing()) || incoming().force_update_version >= existing().force_update_version)
+        && (!('content_reset_version' in incoming()) || !('content_reset_version' in existing()) || incoming().content_reset_version >= existing().content_reset_version)
         && (!('forceRefreshVersion' in incoming()) || !('forceRefreshVersion' in existing()) || incoming().forceRefreshVersion >= existing().forceRefreshVersion)
         && (!('forceLockVersion' in incoming()) || !('forceLockVersion' in existing()) || incoming().forceLockVersion >= existing().forceLockVersion)
         && (
@@ -186,6 +245,13 @@ service cloud.firestore {
             'version',
             'updatedAt',
             'mediaRevision',
+            'app_config_version',
+            'content_version',
+            'global_reset_version',
+            'session_version',
+            'clear_cache_version',
+            'force_update_version',
+            'content_reset_version',
             'forceRefreshVersion',
             'forceLockVersion',
             'lockPinHash',
@@ -201,6 +267,30 @@ service cloud.firestore {
         );
 
       allow delete: if false;
+    }
+
+    // ---- Active Devices Registry (Non-PII Heartbeats; Admin-Only Read/List/Delete) ----
+    match /devices/{deviceId} {
+      allow get: if isValidId(deviceId) && isAdmin();
+      allow list: if isAdmin();
+      allow delete: if isValidId(deviceId) && isAdmin();
+
+      allow create: if isValidId(deviceId)
+        && isValidDeviceRecord(incoming(), deviceId);
+
+      allow update: if isValidId(deviceId)
+        && isValidDeviceRecord(incoming(), deviceId)
+        && incoming().deviceId == existing().deviceId
+        && (incoming().role == 'viewer' || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'label',
+          'platform',
+          'role',
+          'sessionVersion',
+          'appVersion',
+          'lastSeenAt',
+          'isOnline'
+        ]);
     }
 
     // ---- Admin Allowlist (managed via Firebase Console only) ----

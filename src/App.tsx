@@ -65,6 +65,7 @@ import {
   APP_STATE_SYNCED_EVENT,
   logoutAdminOnServer,
   pushSharedStatePatch,
+  sendDeviceHeartbeat,
   startRealtimeSync,
 } from './utils/appSync';
 import {
@@ -180,6 +181,7 @@ export default function App() {
     const stopAuth = subscribeToFirebaseAuth((user, cloudAdmin) => {
       setIsCloudAdmin(cloudAdmin);
       setCloudAdminEmail(cloudAdmin ? user?.email ?? null : null);
+      void sendDeviceHeartbeat();
     });
     const handleRemoteState = () => {
       setHomeConfig(getHomeScreenConfig());

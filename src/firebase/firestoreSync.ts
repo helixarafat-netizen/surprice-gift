@@ -7,9 +7,15 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  collection,
+  deleteDoc,
   doc,
   getDoc,
+  getDocs,
+  limit,
   onSnapshot,
+  orderBy,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -27,7 +33,19 @@ import {
 export const SHARED_STATE_COLLECTION = 'appState';
 export const SHARED_STATE_DOC_ID = 'shared';
 export const SHARED_STATE_PATH = `${SHARED_STATE_COLLECTION}/${SHARED_STATE_DOC_ID}`;
+export const DEVICES_COLLECTION = 'devices';
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'helixarafat@gmail.com';
+
+export interface CloudDeviceRecord {
+  deviceId: string;
+  label: string;
+  platform: string;
+  role: 'admin' | 'viewer';
+  sessionVersion: number;
+  appVersion: number;
+  lastSeenAt: number;
+  isOnline: boolean;
+}
 
 const NOTIFICATION_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -43,6 +61,16 @@ export function isFirebaseAdminUser(user: User | null): boolean {
 
 export function getCurrentFirebaseUser(): User | null {
   return auth.currentUser;
+}
+
+export async function getFirebaseOwnerIdToken(): Promise<string | null> {
+  const user = auth.currentUser;
+  if (!isFirebaseAdminUser(user) || !user) return null;
+  try {
+    return await user.getIdToken();
+  } catch {
+    return null;
+  }
 }
 
 export function subscribeToFirebaseAuth(
@@ -264,18 +292,33 @@ function sanitizePatchForFirestore(
     }));
   }
 
-  if (
-    typeof patch.forceRefreshVersion === 'number' &&
-    Number.isFinite(patch.forceRefreshVersion)
-  ) {
-    out.forceRefreshVersion = Math.max(0, Math.trunc(patch.forceRefreshVersion));
-  }
+  const numericVersionFields: Array<
+    | 'app_config_version'
+    | 'content_version'
+    | 'global_reset_version'
+    | 'session_version'
+    | 'clear_cache_version'
+    | 'force_update_version'
+    | 'content_reset_version'
+    | 'forceRefreshVersion'
+    | 'forceLockVersion'
+  > = [
+    'app_config_version',
+    'content_version',
+    'global_reset_version',
+    'session_version',
+    'clear_cache_version',
+    'force_update_version',
+    'content_reset_version',
+    'forceRefreshVersion',
+    'forceLockVersion',
+  ];
 
-  if (
-    typeof patch.forceLockVersion === 'number' &&
-    Number.isFinite(patch.forceLockVersion)
-  ) {
-    out.forceLockVersion = Math.max(0, Math.trunc(patch.forceLockVersion));
+  for (const field of numericVersionFields) {
+    const val = patch[field];
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      out[field] = Math.max(0, Math.trunc(val));
+    }
   }
 
   if (
@@ -332,25 +375,25 @@ export async function pushPatchToFirestore(
       Math.max(existingVersion, Math.max(0, currentKnownVersion)) + 1;
 
     const payload: Record<string, unknown> = {...sanitized};
-    if (typeof payload.forceRefreshVersion === 'number') {
-      const existingRefresh =
-        existingData && typeof existingData.forceRefreshVersion === 'number'
-          ? Math.max(0, Math.trunc(existingData.forceRefreshVersion))
-          : 0;
-      payload.forceRefreshVersion = Math.max(
-        payload.forceRefreshVersion,
-        existingRefresh,
-      );
-    }
-    if (typeof payload.forceLockVersion === 'number') {
-      const existingLock =
-        existingData && typeof existingData.forceLockVersion === 'number'
-          ? Math.max(0, Math.trunc(existingData.forceLockVersion))
-          : 0;
-      payload.forceLockVersion = Math.max(
-        payload.forceLockVersion,
-        existingLock,
-      );
+    const monotonicFields = [
+      'app_config_version',
+      'content_version',
+      'global_reset_version',
+      'session_version',
+      'clear_cache_version',
+      'force_update_version',
+      'content_reset_version',
+      'forceRefreshVersion',
+      'forceLockVersion',
+    ];
+    for (const field of monotonicFields) {
+      if (typeof payload[field] === 'number') {
+        const existingVal =
+          existingData && typeof existingData[field] === 'number'
+            ? Math.max(0, Math.trunc(existingData[field] as number))
+            : 0;
+        payload[field] = Math.max(payload[field] as number, existingVal);
+      }
     }
 
     if (!snap.exists()) {
@@ -382,62 +425,87 @@ export async function pushPatchToFirestore(
   }
 }
 
+function mapFirestoreDocToPayload(
+  data: Record<string, unknown>,
+): SharedAppStatePayload {
+  const rawUpdatedAt = data.updatedAt as
+    | {toMillis?: () => number}
+    | number
+    | undefined;
+  const updatedAtMs =
+    typeof rawUpdatedAt === 'number'
+      ? rawUpdatedAt
+      : rawUpdatedAt && typeof rawUpdatedAt.toMillis === 'function'
+        ? rawUpdatedAt.toMillis()
+        : Date.now();
+  const numField = (key: string): number | undefined =>
+    typeof data[key] === 'number' && Number.isFinite(data[key] as number)
+      ? Math.max(0, Math.trunc(data[key] as number))
+      : undefined;
+
+  return {
+    version:
+      typeof data.version === 'number' ? Math.trunc(data.version) : 1,
+    updatedAt: updatedAtMs,
+    app_config_version: numField('app_config_version'),
+    content_version: numField('content_version'),
+    global_reset_version: numField('global_reset_version'),
+    session_version: numField('session_version'),
+    clear_cache_version: numField('clear_cache_version'),
+    force_update_version: numField('force_update_version'),
+    content_reset_version: numField('content_reset_version'),
+    forceRefreshVersion: numField('forceRefreshVersion'),
+    forceLockVersion: numField('forceLockVersion'),
+    lockPinHash:
+      typeof data.lockPinHash === 'string' &&
+      /^[a-f0-9]{64}$/.test(data.lockPinHash)
+        ? data.lockPinHash
+        : undefined,
+    deletedPhotoIds: Array.isArray(data.deletedPhotoIds)
+      ? data.deletedPhotoIds.filter(
+          (id): id is string =>
+            typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id),
+        )
+      : undefined,
+    homeConfig: data.homeConfig as SharedAppStatePayload['homeConfig'],
+    welcomeCelebrationConfig:
+      data.welcomeCelebrationConfig as SharedAppStatePayload['welcomeCelebrationConfig'],
+    secretGiftConfig:
+      data.secretGiftConfig as SharedAppStatePayload['secretGiftConfig'],
+    questions: data.questions as SharedAppStatePayload['questions'],
+    specialDaysSettings:
+      data.specialDaysSettings as SharedAppStatePayload['specialDaysSettings'],
+    loveLetters: data.loveLetters as SharedAppStatePayload['loveLetters'],
+    diaryPages: data.diaryPages as SharedAppStatePayload['diaryPages'],
+  };
+}
+
+export async function fetchSharedAppStateOnceFromFirestore(): Promise<SharedAppStatePayload | null> {
+  try {
+    const docRef = doc(db, SHARED_STATE_COLLECTION, SHARED_STATE_DOC_ID);
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return null;
+    return mapFirestoreDocToPayload(snap.data() as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}
+
 export function subscribeToSharedAppState(
   onRemoteState: (state: SharedAppStatePayload) => void,
+  onError?: () => void,
 ): Unsubscribe {
   const docRef = doc(db, SHARED_STATE_COLLECTION, SHARED_STATE_DOC_ID);
   return onSnapshot(
     docRef,
     (snapshot) => {
       if (!snapshot.exists()) return;
-      const data = snapshot.data() as Record<string, unknown>;
-      const rawUpdatedAt = data.updatedAt as
-        | {toMillis?: () => number}
-        | number
-        | undefined;
-      const updatedAtMs =
-        typeof rawUpdatedAt === 'number'
-          ? rawUpdatedAt
-          : rawUpdatedAt && typeof rawUpdatedAt.toMillis === 'function'
-            ? rawUpdatedAt.toMillis()
-            : Date.now();
-      const payload: SharedAppStatePayload = {
-        version:
-          typeof data.version === 'number' ? Math.trunc(data.version) : 1,
-        updatedAt: updatedAtMs,
-        forceRefreshVersion:
-          typeof data.forceRefreshVersion === 'number'
-            ? Math.max(0, Math.trunc(data.forceRefreshVersion))
-            : undefined,
-        forceLockVersion:
-          typeof data.forceLockVersion === 'number'
-            ? Math.max(0, Math.trunc(data.forceLockVersion))
-            : undefined,
-        lockPinHash:
-          typeof data.lockPinHash === 'string' &&
-          /^[a-f0-9]{64}$/.test(data.lockPinHash)
-            ? data.lockPinHash
-            : undefined,
-        deletedPhotoIds: Array.isArray(data.deletedPhotoIds)
-          ? data.deletedPhotoIds.filter(
-              (id): id is string =>
-                typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id),
-            )
-          : undefined,
-        homeConfig: data.homeConfig as SharedAppStatePayload['homeConfig'],
-        welcomeCelebrationConfig:
-          data.welcomeCelebrationConfig as SharedAppStatePayload['welcomeCelebrationConfig'],
-        secretGiftConfig:
-          data.secretGiftConfig as SharedAppStatePayload['secretGiftConfig'],
-        questions: data.questions as SharedAppStatePayload['questions'],
-        specialDaysSettings:
-          data.specialDaysSettings as SharedAppStatePayload['specialDaysSettings'],
-        loveLetters: data.loveLetters as SharedAppStatePayload['loveLetters'],
-        diaryPages: data.diaryPages as SharedAppStatePayload['diaryPages'],
-      };
-      onRemoteState(payload);
+      onRemoteState(
+        mapFirestoreDocToPayload(snapshot.data() as Record<string, unknown>),
+      );
     },
     (error) => {
+      onError?.();
       try {
         handleFirestoreError(error, OperationType.GET, SHARED_STATE_PATH);
       } catch {
@@ -445,4 +513,90 @@ export function subscribeToSharedAppState(
       }
     },
   );
+}
+
+export async function registerDeviceHeartbeatInFirestore(input: {
+  deviceId: string;
+  label: string;
+  platform: string;
+  sessionVersion: number;
+  appVersion: number;
+  isOnline: boolean;
+}): Promise<boolean> {
+  const safeId = input.deviceId.trim();
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(safeId)) return false;
+  const role: 'admin' | 'viewer' = isFirebaseAdminUser(auth.currentUser)
+    ? 'admin'
+    : 'viewer';
+  try {
+    const ref = doc(db, DEVICES_COLLECTION, safeId);
+    await setDoc(ref, {
+      deviceId: safeId,
+      label: input.label.trim().slice(0, 80) || 'Browser Device',
+      platform: input.platform.trim().slice(0, 40) || 'Browser',
+      role,
+      sessionVersion: Math.max(0, Math.trunc(input.sessionVersion)),
+      appVersion: Math.max(0, Math.trunc(input.appVersion)),
+      lastSeenAt: serverTimestamp(),
+      isOnline: Boolean(input.isOnline),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function listActiveDevicesFromFirestore(): Promise<
+  CloudDeviceRecord[]
+> {
+  if (!isFirebaseAdminUser(auth.currentUser)) return [];
+  try {
+    const q = query(
+      collection(db, DEVICES_COLLECTION),
+      orderBy('lastSeenAt', 'desc'),
+      limit(50),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      const rawTs = data.lastSeenAt as {toMillis?: () => number} | number | undefined;
+      const lastSeenAt =
+        typeof rawTs === 'number'
+          ? rawTs
+          : rawTs && typeof rawTs.toMillis === 'function'
+            ? rawTs.toMillis()
+            : 0;
+      return {
+        deviceId: typeof data.deviceId === 'string' ? data.deviceId : d.id,
+        label: typeof data.label === 'string' ? data.label : 'Device',
+        platform: typeof data.platform === 'string' ? data.platform : 'Browser',
+        role: data.role === 'admin' ? 'admin' : 'viewer',
+        sessionVersion:
+          typeof data.sessionVersion === 'number'
+            ? Math.max(0, Math.trunc(data.sessionVersion))
+            : 0,
+        appVersion:
+          typeof data.appVersion === 'number'
+            ? Math.max(0, Math.trunc(data.appVersion))
+            : 0,
+        lastSeenAt,
+        isOnline: Boolean(data.isOnline),
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function deleteDeviceFromFirestore(
+  deviceId: string,
+): Promise<boolean> {
+  if (!isFirebaseAdminUser(auth.currentUser)) return false;
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(deviceId)) return false;
+  try {
+    await deleteDoc(doc(db, DEVICES_COLLECTION, deviceId));
+    return true;
+  } catch {
+    return false;
+  }
 }
