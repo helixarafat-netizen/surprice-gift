@@ -281,6 +281,27 @@ export async function logoutAdminOnServer(): Promise<void> {
   }
 }
 
+const STATIC_DEFAULT_PIN = '7890';
+const STATIC_PIN_STORAGE_KEY = 'sweetheartStaticPin_v1';
+
+function isJsonContentType(res: Response): boolean {
+  const contentType = res.headers.get('content-type') || '';
+  return contentType.toLowerCase().includes('application/json');
+}
+
+function verifyStaticFallbackPin(pin: string): {ok: boolean} {
+  let expectedPin = STATIC_DEFAULT_PIN;
+  try {
+    const saved = localStorage.getItem(STATIC_PIN_STORAGE_KEY);
+    if (saved && /^\d{4}$/.test(saved)) {
+      expectedPin = saved;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return {ok: pin.trim() === expectedPin};
+}
+
 export async function verifyPinOnServer(
   pin: string,
 ): Promise<{ok: boolean; offline?: boolean; error?: string}> {
@@ -299,6 +320,15 @@ export async function verifyPinOnServer(
           'Too many wrong PIN attempts. Please wait a few minutes.',
       };
     }
+    if (
+      !isJsonContentType(res) ||
+      res.status === 404 ||
+      res.status === 405 ||
+      res.status === 501
+    ) {
+      // Static hosts (e.g., GitHub Pages) have no /api backend and return HTML/404/405.
+      return verifyStaticFallbackPin(pin);
+    }
     if (!res.ok) {
       return {
         ok: false,
@@ -309,11 +339,8 @@ export async function verifyPinOnServer(
     const data = (await res.json()) as {ok?: boolean};
     return {ok: Boolean(data?.ok)};
   } catch {
-    return {
-      ok: false,
-      offline: true,
-      error: 'Connection error. Please check your internet and try again.',
-    };
+    // Offline or static host where /api/auth/verify-pin is unreachable
+    return verifyStaticFallbackPin(pin);
   }
 }
 
