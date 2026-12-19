@@ -19,8 +19,10 @@ import {
   Pause,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Trash2,
   Upload,
@@ -56,12 +58,15 @@ import {
   APP_STATE_SYNCED_EVENT,
   checkAdminSetupStatus,
   fetchPinFromServer,
+  hardRefreshCurrentDevice,
   loginAdminOnServer,
   PUSH_HISTORY_SYNC_EVENT,
   pushSharedStatePatch,
+  saveAppLockPin,
   setupFirstRunAdmin,
+  triggerForceLockAllDevices,
+  triggerForceRefreshAllDevices,
   updateAdminPasswordOnServer,
-  updatePinOnServer,
 } from '../utils/appSync';
 import {
   clearAllNotificationHistory,
@@ -208,6 +213,14 @@ export function AdminPanelModal({
     text: string;
   } | null>(null);
 
+  // Remote device controls
+  const [refreshingDevices, setRefreshingDevices] = useState(false);
+  const [lockingDevices, setLockingDevices] = useState(false);
+  const [deviceActionMessage, setDeviceActionMessage] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+
   useEffect(() => {
     if (!open) return;
     setLoginPassword('');
@@ -215,6 +228,7 @@ export function AdminPanelModal({
     setLoginError('');
     setPwMessage(null);
     setPinMessage(null);
+    setDeviceActionMessage(null);
     setCurrentPw('');
     setNewPw('');
     setConfirmPw('');
@@ -358,6 +372,47 @@ export function AdminPanelModal({
     setOwnerEmailPassword('');
     setShowOwnerEmailPassword(false);
     onToast('Owner signed in · Live all-device Cloud Sync active! ☁️✨');
+  };
+
+  const handleForceRefreshAllDevices = async () => {
+    setDeviceActionMessage(null);
+    setRefreshingDevices(true);
+    const res = await triggerForceRefreshAllDevices();
+    setRefreshingDevices(false);
+    if (!res.ok) {
+      const msg = res.error || 'Could not send refresh signal.';
+      setDeviceActionMessage({type: 'err', text: msg});
+      onToast(msg);
+      return;
+    }
+    const okMsg =
+      'Refresh signal sent! All other open devices will clear cache & reload now.';
+    setDeviceActionMessage({type: 'ok', text: okMsg});
+    onToast('Hard refresh sent to all other devices 🔄');
+  };
+
+  const handleForceLockAllDevices = async () => {
+    setDeviceActionMessage(null);
+    setLockingDevices(true);
+    const res = await triggerForceLockAllDevices();
+    setLockingDevices(false);
+    if (!res.ok) {
+      const msg = res.error || 'Could not send lock signal.';
+      setDeviceActionMessage({type: 'err', text: msg});
+      onToast(msg);
+      return;
+    }
+    const okMsg =
+      'Lock signal sent! All other open devices will sign out, lock & reload now.';
+    setDeviceActionMessage({type: 'ok', text: okMsg});
+    onToast('All other devices locked & refreshed 🔒');
+  };
+
+  const handleHardRefreshThisDevice = () => {
+    onToast('Clearing cache & hard refreshing this device...');
+    window.setTimeout(() => {
+      void hardRefreshCurrentDevice();
+    }, 250);
   };
 
   const handleWelcomeAudioPick = (e: ChangeEvent<HTMLInputElement>) => {
@@ -583,23 +638,35 @@ export function AdminPanelModal({
       });
       return;
     }
-    const serverRes = await updatePinOnServer(cleanPin);
-    if (!serverRes.ok) {
+    const res = await saveAppLockPin(cleanPin);
+    if (!res.ok) {
       setPinMessage({
         type: 'err',
-        text:
-          serverRes.error ||
-          (serverRes.offline
-            ? 'Server unavailable. Please try again when connected.'
-            : 'Could not sync PIN.'),
+        text: res.error || 'Could not update PIN.',
       });
       return;
     }
-    setPinMessage({
-      type: 'ok',
-      text: 'App unlock PIN updated for all devices.',
-    });
-    onToast('App PIN updated on all devices 🔑');
+    if (res.cloudSynced || res.serverSynced) {
+      setPinMessage({
+        type: 'ok',
+        text: res.cloudSynced
+          ? 'Lock screen PIN updated for ALL devices!'
+          : 'Lock screen PIN updated on server.',
+      });
+      onToast(
+        res.cloudSynced
+          ? 'Lock screen PIN updated on all devices 🔑'
+          : 'Lock screen PIN updated 🔑',
+      );
+    } else {
+      setPinMessage({
+        type: 'ok',
+        text: res.error
+          ? `PIN saved on this device (${res.error}).`
+          : 'PIN saved on this device. Sign in with owner email to sync to all devices.',
+      });
+      onToast('Lock screen PIN saved locally 🔑');
+    }
   };
 
   const jumpToPage = (page: GiftPageId) => {
@@ -946,11 +1013,11 @@ export function AdminPanelModal({
                 <p className="font-semibold">
                   {isCloudAdmin
                     ? 'Live All-Device Cloud Sync Active ✓'
-                    : 'Connect Google for Live All-Device Sync'}
+                    : 'Connect Owner Account for Live Sync'}
                 </p>
                 <p className="mt-0.5 truncate text-[11px] opacity-90">
                   {isCloudAdmin
-                    ? `Updates push immediately to every device (${cloudAdminEmail ?? BOOTSTRAPPED_ADMIN_EMAIL}).`
+                    ? `Updates & device controls sync live (${cloudAdminEmail ?? BOOTSTRAPPED_ADMIN_EMAIL}).`
                     : `Sign in with ${BOOTSTRAPPED_ADMIN_EMAIL} so edits update on every phone & browser instantly.`}
                 </p>
                 {cloudError ? (
@@ -961,13 +1028,26 @@ export function AdminPanelModal({
               </div>
 
               {isCloudAdmin ? (
-                <button
-                  type="button"
-                  onClick={() => void handleDisconnectGoogleCloud()}
-                  className="shrink-0 cursor-pointer rounded-full border border-[#a8d9bc] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#1f633a] hover:bg-[#eaf9f0]"
-                >
-                  Disconnect
-                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={refreshingDevices}
+                    onClick={() => void handleForceRefreshAllDevices()}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[#1f633a] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#19502f] disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${refreshingDevices ? 'animate-spin' : ''}`}
+                    />
+                    <span>{refreshingDevices ? 'Sending...' : 'Refresh All'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDisconnectGoogleCloud()}
+                    className="cursor-pointer rounded-full border border-[#a8d9bc] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#1f633a] hover:bg-[#eaf9f0]"
+                  >
+                    Sign Out
+                  </button>
+                </div>
               ) : (
                 <button
                   type="button"
@@ -1037,7 +1117,7 @@ export function AdminPanelModal({
                     : 'text-[#7d3655] hover:text-[#b8295c]'
                 }`}
               >
-                Password &amp; PIN
+                Security &amp; Devices
               </button>
             </div>
 
@@ -1118,14 +1198,24 @@ export function AdminPanelModal({
                       <span>Diary</span>
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('photos')}
-                    className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border border-[#efbcd0] bg-gradient-to-r from-[#fff3f8] to-[#fff8fb] px-4 py-2.5 text-xs font-bold text-[#b8295c] shadow-xs transition-colors hover:border-[#df6798]"
-                  >
-                    <Camera className="h-4 w-4 shrink-0" />
-                    <span>Upload Photo &amp; Set Music on Any Photo 🎵</span>
-                  </button>
+                  <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('photos')}
+                      className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border border-[#efbcd0] bg-gradient-to-r from-[#fff3f8] to-[#fff8fb] px-4 py-2.5 text-xs font-bold text-[#b8295c] shadow-xs transition-colors hover:border-[#df6798]"
+                    >
+                      <Camera className="h-4 w-4 shrink-0" />
+                      <span>Upload Photo &amp; Music 🎵</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('security')}
+                      className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border border-[#efbcd0] bg-white px-4 py-2.5 text-xs font-bold text-[#7d3655] shadow-xs transition-colors hover:border-[#df6798] hover:text-[#b8295c]"
+                    >
+                      <KeyRound className="h-4 w-4 shrink-0 text-[#c93b6b]" />
+                      <span>Change Lock PIN &amp; Devices 🔑</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Section 1: Background Music List */}
@@ -2187,11 +2277,150 @@ export function AdminPanelModal({
                 </div>
               </div>
             ) : (
-              /* Security Tab: Change Admin Password & App PIN with Hide/Unhide toggles */
+              /* Security & Remote Device Controls Tab */
               <div className="space-y-6">
                 <form
+                  onSubmit={(e) => void handlePinSave(e)}
+                  className="space-y-3 rounded-2xl border border-[#f2c8d8] bg-[#fff5f9] p-4"
+                >
+                  <div>
+                    <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#5e2942]">
+                      <KeyRound className="h-4 w-4 text-[#c93b6b]" />
+                      <span>Change Lock Screen PIN (4 Digits)</span>
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[#8f5770]">
+                      Update the 4-digit PIN used on the lock screen across all devices (default: 7890).
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="relative flex w-48 items-center">
+                      <input
+                        type={showPin ? 'text' : 'password'}
+                        inputMode="numeric"
+                        maxLength={4}
+                        value={pinDraft}
+                        onChange={(e) => {
+                          setPinDraft(
+                            e.target.value.replace(/\D/g, '').slice(0, 4),
+                          );
+                          setPinMessage(null);
+                        }}
+                        placeholder="4-digit PIN"
+                        aria-label="4-digit app unlock PIN"
+                        className="h-10 w-full rounded-xl border border-[#f0c5d6] bg-white pr-16 pl-3.5 text-sm font-semibold tracking-widest text-[#4a2535] tabular-nums outline-none focus:border-[#c93b6b]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPin((p) => !p)}
+                        aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
+                        className="absolute right-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-semibold text-[#7d3655] hover:bg-[#fff0f6] hover:text-[#b8295c]"
+                      >
+                        {showPin ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="h-10 cursor-pointer rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-5 text-xs font-semibold text-white shadow-sm transition-transform hover:-translate-y-0.5"
+                    >
+                      Save New PIN
+                    </button>
+                  </div>
+
+                  {pinMessage ? (
+                    <p
+                      className={`text-xs font-medium ${
+                        pinMessage.type === 'ok'
+                          ? 'text-[#2b7a4b]'
+                          : 'text-[#c93b6b]'
+                      }`}
+                    >
+                      {pinMessage.text}
+                    </p>
+                  ) : null}
+                </form>
+
+                <div className="space-y-3 rounded-2xl border border-[#f2c8d8] bg-[#fff7fb] p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#5e2942]">
+                        <Smartphone className="h-4 w-4 text-[#c93b6b]" />
+                        <span>All-Device Remote Control</span>
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-[#8f5770]">
+                        Force every open phone or laptop to clear stale cache and load the latest version — or lock and sign out all other devices immediately.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={refreshingDevices || !isCloudAdmin}
+                      onClick={() => void handleForceRefreshAllDevices()}
+                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-gradient-to-r from-[#df5382] to-[#c93b6b] px-4 text-xs font-semibold text-white shadow-sm transition-transform hover:-translate-y-0.5 disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${refreshingDevices ? 'animate-spin' : ''}`}
+                      />
+                      <span>
+                        {refreshingDevices
+                          ? 'Refreshing Devices...'
+                          : 'Hard Refresh All Other Devices'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={lockingDevices || !isCloudAdmin}
+                      onClick={() => void handleForceLockAllDevices()}
+                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[#e39db8] bg-white px-4 text-xs font-semibold text-[#b8295c] hover:bg-[#ffeef5] disabled:opacity-50"
+                    >
+                      <Lock className="h-3.5 w-3.5" />
+                      <span>
+                        {lockingDevices
+                          ? 'Locking Devices...'
+                          : 'Lock & Refresh All Other Devices'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleHardRefreshThisDevice}
+                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[#f2c8d8] bg-white px-4 text-xs font-semibold text-[#7d3655] hover:border-[#df6798] hover:text-[#b8295c]"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Hard Refresh This Device</span>
+                    </button>
+                  </div>
+
+                  {!isCloudAdmin ? (
+                    <p className="text-[11px] font-medium text-[#8a4319]">
+                      Sign in with the owner account ({BOOTSTRAPPED_ADMIN_EMAIL}) via Google or Email &amp; App Password to enable remote control of other devices.
+                    </p>
+                  ) : null}
+
+                  {deviceActionMessage ? (
+                    <p
+                      className={`text-xs font-medium ${
+                        deviceActionMessage.type === 'ok'
+                          ? 'text-[#2b7a4b]'
+                          : 'text-[#c93b6b]'
+                      }`}
+                    >
+                      {deviceActionMessage.text}
+                    </p>
+                  ) : null}
+                </div>
+
+                <form
                   onSubmit={(e) => void handlePasswordChange(e)}
-                  className="space-y-3"
+                  className="space-y-3 border-t border-[#f4d6e2] pt-5"
                 >
                   <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#5e2942]">
                     <KeyRound className="h-4 w-4 text-[#c93b6b]" />
@@ -2333,66 +2562,6 @@ export function AdminPanelModal({
                   </div>
                 </form>
 
-                <form
-                  onSubmit={handlePinSave}
-                  className="border-t border-[#f4d6e2] pt-5"
-                >
-                  <h3 className="text-sm font-semibold text-[#5e2942]">
-                    App Entry PIN (4 digits)
-                  </h3>
-                  <p className="mt-0.5 text-xs text-[#8f5770]">
-                    PIN needed on the lock screen before opening the gift.
-                  </p>
-
-                  <div className="mt-3 flex flex-wrap items-center gap-2.5">
-                    <div className="relative flex w-44 items-center">
-                      <input
-                        type={showPin ? 'text' : 'password'}
-                        inputMode="numeric"
-                        maxLength={4}
-                        value={pinDraft}
-                        onChange={(e) =>
-                          setPinDraft(
-                            e.target.value.replace(/\D/g, '').slice(0, 4),
-                          )
-                        }
-                        aria-label="4-digit app unlock PIN"
-                        className="h-10 w-full rounded-xl border border-[#f0c5d6] bg-[#fff8fb] pr-16 pl-3.5 text-sm font-semibold tracking-widest text-[#4a2535] tabular-nums outline-none focus:border-[#c93b6b] focus:bg-white"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPin((p) => !p)}
-                        aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
-                        className="absolute right-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-semibold text-[#7d3655] hover:bg-[#fff0f6] hover:text-[#b8295c]"
-                      >
-                        {showPin ? (
-                          <EyeOff className="h-3.5 w-3.5" />
-                        ) : (
-                          <Eye className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                    </div>
-
-                    <button
-                      type="submit"
-                      className="h-10 cursor-pointer rounded-full border border-[#f2c8d8] bg-white px-4 text-xs font-semibold text-[#7d3655] transition-colors hover:border-[#df6798] hover:text-[#b8295c]"
-                    >
-                      Save PIN
-                    </button>
-                  </div>
-
-                  {pinMessage ? (
-                    <p
-                      className={`mt-2 text-xs font-medium ${
-                        pinMessage.type === 'ok'
-                          ? 'text-[#2b7a4b]'
-                          : 'text-[#c93b6b]'
-                      }`}
-                    >
-                      {pinMessage.text}
-                    </p>
-                  ) : null}
-                </form>
               </div>
             )}
 

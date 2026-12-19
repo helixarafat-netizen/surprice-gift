@@ -1,16 +1,11 @@
 import {memo, useEffect, useRef} from 'react';
 
 const EMOJI_POOL = [
-  '❤️',
   '💗',
   '💕',
-  '💖',
   '🌸',
-  '🦋',
-  '🧸',
-  '🌷',
   '✨',
-  '🥰',
+  '🌷',
 ];
 
 interface EmojiParticle {
@@ -40,8 +35,8 @@ function randomBetween(min: number, max: number): number {
 }
 
 function getParticleCount(): number {
-  if (typeof window === 'undefined') return 14;
-  return window.innerWidth < 640 ? 12 : 18;
+  if (typeof window === 'undefined') return 5;
+  return window.innerWidth < 640 ? 4 : 6;
 }
 
 export const FloatingStickers = memo(function FloatingStickers() {
@@ -55,7 +50,7 @@ export const FloatingStickers = memo(function FloatingStickers() {
     Array.from({length: count}, (_, i) => ({
       id: i,
       emoji: EMOJI_POOL[i % EMOJI_POOL.length],
-      size: i % 3 === 0 ? 28 : i % 2 === 0 ? 24 : 21,
+      size: i % 2 === 0 ? 22 : 18,
     })),
   );
 
@@ -87,8 +82,8 @@ export const FloatingStickers = memo(function FloatingStickers() {
           swayPhase: randomBetween(0, Math.PI * 2),
           rot: randomBetween(-14, 14),
           rotSpeed: randomBetween(-8, 8),
-          baseOpacity: randomBetween(0.62, 0.9),
-          opacity: randomBetween(0.62, 0.9),
+          baseOpacity: randomBetween(0.32, 0.52),
+          opacity: randomBetween(0.32, 0.52),
           scale: 1,
           targetScale: 1,
           releasedBoost: 0,

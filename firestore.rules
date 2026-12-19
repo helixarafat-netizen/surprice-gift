@@ -126,6 +126,9 @@ service cloud.firestore {
           'version',
           'updatedAt',
           'mediaRevision',
+          'forceRefreshVersion',
+          'forceLockVersion',
+          'lockPinHash',
           'homeConfig',
           'welcomeCelebrationConfig',
           'secretGiftConfig',
@@ -138,6 +141,9 @@ service cloud.firestore {
         && data.version >= 1
         && data.updatedAt == request.time
         && (!('mediaRevision' in data) || (data.mediaRevision is int && data.mediaRevision >= 0))
+        && (!('forceRefreshVersion' in data) || (data.forceRefreshVersion is int && data.forceRefreshVersion >= 0))
+        && (!('forceLockVersion' in data) || (data.forceLockVersion is int && data.forceLockVersion >= 0))
+        && (!('lockPinHash' in data) || (data.lockPinHash is string && data.lockPinHash.size() == 64 && data.lockPinHash.matches('^[a-f0-9]{64}$')))
         && (!('homeConfig' in data) || isValidHomeConfig(data.homeConfig))
         && (!('welcomeCelebrationConfig' in data) || isValidWelcomeConfig(data.welcomeCelebrationConfig))
         && (!('secretGiftConfig' in data) || isValidSecretGiftConfig(data.secretGiftConfig))
@@ -165,11 +171,16 @@ service cloud.firestore {
         && docId == 'shared'
         && isValidSharedState(incoming())
         && incoming().version >= existing().version
+        && (!('forceRefreshVersion' in incoming()) || !('forceRefreshVersion' in existing()) || incoming().forceRefreshVersion >= existing().forceRefreshVersion)
+        && (!('forceLockVersion' in incoming()) || !('forceLockVersion' in existing()) || incoming().forceLockVersion >= existing().forceLockVersion)
         && (
           isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'version',
             'updatedAt',
             'mediaRevision',
+            'forceRefreshVersion',
+            'forceLockVersion',
+            'lockPinHash',
             'homeConfig',
             'welcomeCelebrationConfig',
             'secretGiftConfig',

@@ -60,6 +60,8 @@ import {
   SpecialDayType,
 } from './utils/loveCalendar';
 import {
+  APP_FORCE_LOCK_EVENT,
+  APP_REMOTE_NOTICE_EVENT,
   APP_STATE_SYNCED_EVENT,
   logoutAdminOnServer,
   pushSharedStatePatch,
@@ -241,6 +243,24 @@ export default function App() {
     pauseAllPlayers();
     window.scrollTo(0, 0);
   }, [pauseAllPlayers]);
+
+  useEffect(() => {
+    const handleForceLock = () => {
+      handleLockApp();
+    };
+    const handleRemoteNotice = (event: Event) => {
+      const detail = (event as CustomEvent<{message?: string}>).detail;
+      if (detail?.message) {
+        showToast(detail.message);
+      }
+    };
+    window.addEventListener(APP_FORCE_LOCK_EVENT, handleForceLock);
+    window.addEventListener(APP_REMOTE_NOTICE_EVENT, handleRemoteNotice);
+    return () => {
+      window.removeEventListener(APP_FORCE_LOCK_EVENT, handleForceLock);
+      window.removeEventListener(APP_REMOTE_NOTICE_EVENT, handleRemoteNotice);
+    };
+  }, [handleLockApp, showToast]);
 
   const handleAnswer = useCallback((questionId: number, choice: 'Yes' | 'No') => {
     setAnswers((prev) => ({...prev, [questionId]: choice}));
@@ -626,18 +646,18 @@ export default function App() {
           {stage === 'unlocked' ? (
             <nav
               aria-label="Gift pages"
-              className="relative z-[38] mb-2 flex shrink-0 flex-wrap items-center justify-center gap-1.5 px-0.5 py-0.5 sm:mb-3 sm:gap-2.5 md:gap-3"
+              className="relative z-[38] mb-3 flex shrink-0 flex-wrap items-center justify-center gap-2 px-1 py-1 sm:mb-4 sm:gap-3 md:gap-3.5"
             >
               <button
                 type="button"
                 onClick={() => navigatePage('welcome')}
-                className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b] sm:gap-1.5 sm:px-3.5 sm:py-1.5 sm:text-xs ${
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b] sm:gap-2 sm:px-5 sm:py-2.5 sm:text-sm ${
                   activePage === 'welcome'
                     ? 'glass-menu-btn-active'
                     : 'glass-menu-btn text-[#7d3655] hover:text-[#b8295c]'
                 }`}
               >
-                <Home className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+                <Home className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                 <span>Home</span>
               </button>
               {PAGE_ORDER.map((item) => {
@@ -647,7 +667,7 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => navigatePage(item.id)}
-                    className={`cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b] sm:px-3.5 sm:py-1.5 sm:text-xs ${
+                    className={`cursor-pointer rounded-full border px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c93b6b] sm:px-5 sm:py-2.5 sm:text-sm ${
                       isActive
                         ? 'glass-menu-btn-active'
                         : 'glass-menu-btn text-[#7d3655] hover:text-[#b8295c]'

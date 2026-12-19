@@ -22,11 +22,17 @@ import {
 } from '../firebase/firestoreSync';
 
 export const APP_STATE_SYNCED_EVENT = 'sweetheart:app-state-synced';
+export const APP_FORCE_LOCK_EVENT = 'sweetheart:app-force-lock';
+export const APP_REMOTE_NOTICE_EVENT = 'sweetheart:app-remote-notice';
 export const AUDIO_LIBRARY_SYNC_EVENT = 'sweetheart:audio-library-sync';
 export const PUSH_HISTORY_SYNC_EVENT = 'sweetheart:push-history-sync';
 
 const LETTERS_STORAGE_KEY = 'sweetheartLetters_v1';
 const LEGACY_LETTER_KEY = 'sweetheartLetter';
+const HANDLED_FORCE_REFRESH_KEY = 'sweetheartHandledForceRefresh_v1';
+const HANDLED_FORCE_LOCK_KEY = 'sweetheartHandledForceLock_v1';
+const REMOTE_PIN_HASH_KEY = 'sweetheartRemotePinHash_v1';
+const PIN_HASH_REGEX = /^[a-f0-9]{64}$/;
 
 export interface LoveLetterSyncItem {
   id: string;
@@ -38,6 +44,9 @@ export interface LoveLetterSyncItem {
 export interface SharedAppStatePayload {
   version: number;
   updatedAt: number;
+  forceRefreshVersion?: number;
+  forceLockVersion?: number;
+  lockPinHash?: string;
   homeConfig?: HomeScreenConfig;
   welcomeCelebrationConfig?: WelcomeCelebrationConfig;
   secretGiftConfig?: SecretGiftConfig;
@@ -50,6 +59,9 @@ export interface SharedAppStatePayload {
 export type SharedAppStatePatch = Partial<
   Pick<
     SharedAppStatePayload,
+    | 'forceRefreshVersion'
+    | 'forceLockVersion'
+    | 'lockPinHash'
     | 'homeConfig'
     | 'welcomeCelebrationConfig'
     | 'secretGiftConfig'
@@ -64,6 +76,119 @@ let currentAdminToken = '';
 let lastKnownServerVersion = -1;
 let lastKnownFirestoreVersion = -1;
 let lastKnownFirestoreUpdatedAt = -1;
+let lastKnownForceRefreshVersion = 0;
+let lastKnownForceLockVersion = 0;
+let pendingSelfRefreshVersion = 0;
+let pendingSelfLockVersion = 0;
+let remoteReloadScheduled = false;
+
+function readStoredCounter(key: string): number | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === null) return null;
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredCounter(key: string, value: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, String(Math.max(0, Math.trunc(value))));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function dispatchRemoteNotice(message: string): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent(APP_REMOTE_NOTICE_EVENT, {detail: {message}}),
+  );
+}
+
+export async function hardRefreshCurrentDevice(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    if ('caches' in window) {
+      const keys = await window.caches.keys();
+      await Promise.all(keys.map((key) => window.caches.delete(key)));
+    }
+  } catch {
+    // Continue reloading even if Cache Storage is restricted
+  }
+  try {
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((reg) => reg.update().catch(() => {})));
+    }
+  } catch {
+    // Continue reloading even if Service Worker API is unavailable
+  }
+  window.location.reload();
+}
+
+function handleIncomingRemoteControl(state: SharedAppStatePayload): void {
+  if (typeof window === 'undefined') return;
+
+  if (typeof state.forceLockVersion === 'number') {
+    const incomingLock = Math.max(0, Math.trunc(state.forceLockVersion));
+    lastKnownForceLockVersion = Math.max(lastKnownForceLockVersion, incomingLock);
+    const storedLock = readStoredCounter(HANDLED_FORCE_LOCK_KEY);
+    if (storedLock === null) {
+      writeStoredCounter(HANDLED_FORCE_LOCK_KEY, incomingLock);
+    } else if (
+      incomingLock > storedLock &&
+      incomingLock !== pendingSelfLockVersion
+    ) {
+      writeStoredCounter(HANDLED_FORCE_LOCK_KEY, incomingLock);
+      if (typeof state.forceRefreshVersion === 'number') {
+        const incomingRefresh = Math.max(0, Math.trunc(state.forceRefreshVersion));
+        lastKnownForceRefreshVersion = Math.max(
+          lastKnownForceRefreshVersion,
+          incomingRefresh,
+        );
+        writeStoredCounter(HANDLED_FORCE_REFRESH_KEY, incomingRefresh);
+      }
+      if (!remoteReloadScheduled) {
+        remoteReloadScheduled = true;
+        dispatchRemoteNotice('Admin locked all devices — refreshing...');
+        window.dispatchEvent(new Event(APP_FORCE_LOCK_EVENT));
+        window.setTimeout(() => {
+          void hardRefreshCurrentDevice();
+        }, 500);
+      }
+      return;
+    }
+  }
+
+  if (typeof state.forceRefreshVersion === 'number') {
+    const incomingRefresh = Math.max(0, Math.trunc(state.forceRefreshVersion));
+    lastKnownForceRefreshVersion = Math.max(
+      lastKnownForceRefreshVersion,
+      incomingRefresh,
+    );
+    const storedRefresh = readStoredCounter(HANDLED_FORCE_REFRESH_KEY);
+    if (storedRefresh === null) {
+      writeStoredCounter(HANDLED_FORCE_REFRESH_KEY, incomingRefresh);
+    } else if (
+      incomingRefresh > storedRefresh &&
+      incomingRefresh !== pendingSelfRefreshVersion
+    ) {
+      writeStoredCounter(HANDLED_FORCE_REFRESH_KEY, incomingRefresh);
+      if (!remoteReloadScheduled) {
+        remoteReloadScheduled = true;
+        dispatchRemoteNotice('New update applied — hard refreshing...');
+        window.setTimeout(() => {
+          void hardRefreshCurrentDevice();
+        }, 450);
+      }
+    }
+  }
+}
 
 export function getAdminToken(): string {
   return currentAdminToken;
@@ -115,6 +240,16 @@ export async function applyRemoteSharedState(
   if (state.homeConfig) {
     saveHomeScreenConfig(state.homeConfig);
   }
+  if (
+    typeof state.lockPinHash === 'string' &&
+    PIN_HASH_REGEX.test(state.lockPinHash)
+  ) {
+    try {
+      localStorage.setItem(REMOTE_PIN_HASH_KEY, state.lockPinHash);
+    } catch {
+      // Ignore storage errors
+    }
+  }
   if (state.welcomeCelebrationConfig) {
     saveWelcomeCelebrationConfig(state.welcomeCelebrationConfig);
   }
@@ -156,6 +291,10 @@ export async function applyRemoteSharedState(
         },
       }),
     );
+  }
+
+  if (source === 'firestore') {
+    handleIncomingRemoteControl(state);
   }
 }
 
@@ -249,6 +388,73 @@ export async function pushSharedStatePatch(
     cloudSynced: false,
     error: cloudError || serverError || 'Could not sync update.',
   };
+}
+
+export async function triggerForceRefreshAllDevices(): Promise<{
+  ok: boolean;
+  error?: string;
+}> {
+  const hasCloudAdmin = isFirebaseAdminUser(getCurrentFirebaseUser());
+  if (!hasCloudAdmin) {
+    return {
+      ok: false,
+      error:
+        'Sign in with the owner account (Google or Email & App Password) first to refresh all devices.',
+    };
+  }
+  const previousStored = readStoredCounter(HANDLED_FORCE_REFRESH_KEY) ?? 0;
+  const nextRefresh =
+    Math.max(lastKnownForceRefreshVersion, previousStored) + 1;
+  pendingSelfRefreshVersion = nextRefresh;
+  writeStoredCounter(HANDLED_FORCE_REFRESH_KEY, nextRefresh);
+
+  const res = await pushPatchToFirestore(
+    {forceRefreshVersion: nextRefresh},
+    Math.max(0, lastKnownFirestoreVersion),
+  );
+  if (!res.ok) {
+    pendingSelfRefreshVersion = 0;
+    writeStoredCounter(HANDLED_FORCE_REFRESH_KEY, previousStored);
+    return {ok: false, error: res.error || 'Could not send refresh signal.'};
+  }
+  lastKnownForceRefreshVersion = nextRefresh;
+  if (typeof res.version === 'number') {
+    lastKnownFirestoreVersion = Math.max(lastKnownFirestoreVersion, res.version);
+  }
+  return {ok: true};
+}
+
+export async function triggerForceLockAllDevices(): Promise<{
+  ok: boolean;
+  error?: string;
+}> {
+  const hasCloudAdmin = isFirebaseAdminUser(getCurrentFirebaseUser());
+  if (!hasCloudAdmin) {
+    return {
+      ok: false,
+      error:
+        'Sign in with the owner account (Google or Email & App Password) first to lock all devices.',
+    };
+  }
+  const previousLockStored = readStoredCounter(HANDLED_FORCE_LOCK_KEY) ?? 0;
+  const nextLock = Math.max(lastKnownForceLockVersion, previousLockStored) + 1;
+  pendingSelfLockVersion = nextLock;
+  writeStoredCounter(HANDLED_FORCE_LOCK_KEY, nextLock);
+
+  const res = await pushPatchToFirestore(
+    {forceLockVersion: nextLock},
+    Math.max(0, lastKnownFirestoreVersion),
+  );
+  if (!res.ok) {
+    pendingSelfLockVersion = 0;
+    writeStoredCounter(HANDLED_FORCE_LOCK_KEY, previousLockStored);
+    return {ok: false, error: res.error || 'Could not send lock signal.'};
+  }
+  lastKnownForceLockVersion = nextLock;
+  if (typeof res.version === 'number') {
+    lastKnownFirestoreVersion = Math.max(lastKnownFirestoreVersion, res.version);
+  }
+  return {ok: true};
 }
 
 export async function checkAdminSetupStatus(): Promise<{
@@ -359,9 +565,109 @@ function verifyStaticFallbackPin(pin: string): {ok: boolean} {
   return {ok: pin.trim() === expectedPin};
 }
 
+function getStoredRemotePinHash(): string | null {
+  try {
+    const raw = localStorage.getItem(REMOTE_PIN_HASH_KEY);
+    return raw && PIN_HASH_REGEX.test(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function hashAppPin(pin: string): Promise<string | null> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) return null;
+  try {
+    const data = new TextEncoder().encode(`sweetheart-pin-v1:${pin.trim()}`);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    return null;
+  }
+}
+
+export async function saveAppLockPin(pin: string): Promise<{
+  ok: boolean;
+  cloudSynced?: boolean;
+  serverSynced?: boolean;
+  error?: string;
+}> {
+  const cleanPin = pin.trim();
+  if (!/^\d{4}$/.test(cleanPin)) {
+    return {ok: false, error: 'App unlock PIN must be exactly 4 digits.'};
+  }
+
+  try {
+    localStorage.setItem(STATIC_PIN_STORAGE_KEY, cleanPin);
+  } catch {
+    // Ignore storage errors
+  }
+
+  let serverSynced = false;
+  let serverError: string | undefined;
+  if (currentAdminToken) {
+    const serverRes = await updatePinOnServer(cleanPin);
+    if (serverRes.ok) {
+      serverSynced = true;
+    } else if (!serverRes.offline) {
+      serverError = serverRes.error;
+    }
+  }
+
+  let cloudSynced = false;
+  let cloudError: string | undefined;
+  if (isFirebaseAdminUser(getCurrentFirebaseUser())) {
+    const pinHash = await hashAppPin(cleanPin);
+    if (pinHash) {
+      try {
+        localStorage.setItem(REMOTE_PIN_HASH_KEY, pinHash);
+      } catch {
+        // Ignore storage errors
+      }
+      const cloudRes = await pushPatchToFirestore(
+        {lockPinHash: pinHash},
+        Math.max(0, lastKnownFirestoreVersion),
+      );
+      if (cloudRes.ok) {
+        cloudSynced = true;
+        if (typeof cloudRes.version === 'number') {
+          lastKnownFirestoreVersion = Math.max(
+            lastKnownFirestoreVersion,
+            cloudRes.version,
+          );
+        }
+      } else {
+        cloudError = cloudRes.error;
+      }
+    }
+  }
+
+  if (cloudSynced || serverSynced) {
+    return {ok: true, cloudSynced, serverSynced};
+  }
+  if (cloudError || serverError) {
+    return {
+      ok: true,
+      cloudSynced: false,
+      serverSynced: false,
+      error: cloudError || serverError,
+    };
+  }
+  return {ok: true, cloudSynced: false, serverSynced: false};
+}
+
 export async function verifyPinOnServer(
   pin: string,
 ): Promise<{ok: boolean; offline?: boolean; error?: string}> {
+  const remoteHash = getStoredRemotePinHash();
+  if (remoteHash) {
+    const candidateHash = await hashAppPin(pin);
+    if (candidateHash) {
+      return {ok: candidateHash === remoteHash};
+    }
+  }
+
   try {
     const res = await fetch('/api/auth/verify-pin', {
       method: 'POST',

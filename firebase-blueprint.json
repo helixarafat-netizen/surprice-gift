@@ -18,6 +18,20 @@
           "type": "integer",
           "description": "Optional counter bumped when server-hosted photos or audio change."
         },
+        "forceRefreshVersion": {
+          "type": "integer",
+          "description": "Monotonic counter incremented by admin to force all connected devices to clear stale cache and hard-reload."
+        },
+        "forceLockVersion": {
+          "type": "integer",
+          "description": "Monotonic counter incremented by admin to force all other connected devices to sign out, lock, clear cache, and hard-reload."
+        },
+        "lockPinHash": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Lowercase hex SHA-256 salted digest of the 4-digit keepsake lock screen PIN for cross-device sync (never stores plaintext PIN)."
+        },
         "homeConfig": {
           "type": "object",
           "description": "Home screen banner eyebrow, heading, and subtitle (each bounded in length).",

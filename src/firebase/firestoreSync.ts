@@ -264,6 +264,27 @@ function sanitizePatchForFirestore(
     }));
   }
 
+  if (
+    typeof patch.forceRefreshVersion === 'number' &&
+    Number.isFinite(patch.forceRefreshVersion)
+  ) {
+    out.forceRefreshVersion = Math.max(0, Math.trunc(patch.forceRefreshVersion));
+  }
+
+  if (
+    typeof patch.forceLockVersion === 'number' &&
+    Number.isFinite(patch.forceLockVersion)
+  ) {
+    out.forceLockVersion = Math.max(0, Math.trunc(patch.forceLockVersion));
+  }
+
+  if (
+    typeof patch.lockPinHash === 'string' &&
+    /^[a-f0-9]{64}$/.test(patch.lockPinHash)
+  ) {
+    out.lockPinHash = patch.lockPinHash;
+  }
+
   return out;
 }
 
@@ -287,21 +308,47 @@ export async function pushPatchToFirestore(
   const docRef = doc(db, SHARED_STATE_COLLECTION, SHARED_STATE_DOC_ID);
   try {
     const snap = await getDoc(docRef);
+    const existingData = snap.exists()
+      ? (snap.data() as Record<string, unknown>)
+      : null;
     const existingVersion =
-      snap.exists() && typeof snap.data()?.version === 'number'
-        ? Math.max(1, Math.trunc(snap.data().version as number))
+      existingData && typeof existingData.version === 'number'
+        ? Math.max(1, Math.trunc(existingData.version))
         : 0;
-    const nextVersion = Math.max(existingVersion, Math.max(0, currentKnownVersion)) + 1;
+    const nextVersion =
+      Math.max(existingVersion, Math.max(0, currentKnownVersion)) + 1;
+
+    const payload: Record<string, unknown> = {...sanitized};
+    if (typeof payload.forceRefreshVersion === 'number') {
+      const existingRefresh =
+        existingData && typeof existingData.forceRefreshVersion === 'number'
+          ? Math.max(0, Math.trunc(existingData.forceRefreshVersion))
+          : 0;
+      payload.forceRefreshVersion = Math.max(
+        payload.forceRefreshVersion,
+        existingRefresh,
+      );
+    }
+    if (typeof payload.forceLockVersion === 'number') {
+      const existingLock =
+        existingData && typeof existingData.forceLockVersion === 'number'
+          ? Math.max(0, Math.trunc(existingData.forceLockVersion))
+          : 0;
+      payload.forceLockVersion = Math.max(
+        payload.forceLockVersion,
+        existingLock,
+      );
+    }
 
     if (!snap.exists()) {
       await setDoc(docRef, {
-        ...sanitized,
+        ...payload,
         version: nextVersion,
         updatedAt: serverTimestamp(),
       });
     } else {
       await updateDoc(docRef, {
-        ...sanitized,
+        ...payload,
         version: nextVersion,
         updatedAt: serverTimestamp(),
       });
@@ -345,6 +392,19 @@ export function subscribeToSharedAppState(
         version:
           typeof data.version === 'number' ? Math.trunc(data.version) : 1,
         updatedAt: updatedAtMs,
+        forceRefreshVersion:
+          typeof data.forceRefreshVersion === 'number'
+            ? Math.max(0, Math.trunc(data.forceRefreshVersion))
+            : undefined,
+        forceLockVersion:
+          typeof data.forceLockVersion === 'number'
+            ? Math.max(0, Math.trunc(data.forceLockVersion))
+            : undefined,
+        lockPinHash:
+          typeof data.lockPinHash === 'string' &&
+          /^[a-f0-9]{64}$/.test(data.lockPinHash)
+            ? data.lockPinHash
+            : undefined,
         homeConfig: data.homeConfig as SharedAppStatePayload['homeConfig'],
         welcomeCelebrationConfig:
           data.welcomeCelebrationConfig as SharedAppStatePayload['welcomeCelebrationConfig'],
