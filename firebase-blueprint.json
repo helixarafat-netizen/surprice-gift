@@ -32,6 +32,10 @@
           "pattern": "^[a-f0-9]{64}$",
           "description": "Lowercase hex SHA-256 salted digest of the 4-digit keepsake lock screen PIN for cross-device sync (never stores plaintext PIN)."
         },
+        "deletedPhotoIds": {
+          "type": "array",
+          "description": "Bounded list of up to 200 deleted photo UIDs (including default Bubu & Dudu seeds) synced across all devices."
+        },
         "homeConfig": {
           "type": "object",
           "description": "Home screen banner eyebrow, heading, and subtitle (each bounded in length).",

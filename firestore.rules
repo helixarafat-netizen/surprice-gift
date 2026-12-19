@@ -119,6 +119,12 @@ service cloud.firestore {
         && (items.size() == 0 || (items[0] is map && items[0].keys().hasOnly(['id', 'pageNumber', 'title', 'date', 'content', 'updatedAt'])));
     }
 
+    function isValidDeletedPhotoIds(items) {
+      return items is list
+        && items.size() <= 200
+        && (items.size() == 0 || isValidId(items[0]));
+    }
+
     function isValidSharedState(data) {
       return data is map
         && data.keys().hasAll(['version', 'updatedAt'])
@@ -129,6 +135,7 @@ service cloud.firestore {
           'forceRefreshVersion',
           'forceLockVersion',
           'lockPinHash',
+          'deletedPhotoIds',
           'homeConfig',
           'welcomeCelebrationConfig',
           'secretGiftConfig',
@@ -144,6 +151,7 @@ service cloud.firestore {
         && (!('forceRefreshVersion' in data) || (data.forceRefreshVersion is int && data.forceRefreshVersion >= 0))
         && (!('forceLockVersion' in data) || (data.forceLockVersion is int && data.forceLockVersion >= 0))
         && (!('lockPinHash' in data) || (data.lockPinHash is string && data.lockPinHash.size() == 64 && data.lockPinHash.matches('^[a-f0-9]{64}$')))
+        && (!('deletedPhotoIds' in data) || isValidDeletedPhotoIds(data.deletedPhotoIds))
         && (!('homeConfig' in data) || isValidHomeConfig(data.homeConfig))
         && (!('welcomeCelebrationConfig' in data) || isValidWelcomeConfig(data.welcomeCelebrationConfig))
         && (!('secretGiftConfig' in data) || isValidSecretGiftConfig(data.secretGiftConfig))
@@ -181,6 +189,7 @@ service cloud.firestore {
             'forceRefreshVersion',
             'forceLockVersion',
             'lockPinHash',
+            'deletedPhotoIds',
             'homeConfig',
             'welcomeCelebrationConfig',
             'secretGiftConfig',

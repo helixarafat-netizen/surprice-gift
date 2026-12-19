@@ -285,6 +285,19 @@ function sanitizePatchForFirestore(
     out.lockPinHash = patch.lockPinHash;
   }
 
+  if (Array.isArray(patch.deletedPhotoIds)) {
+    const validIds = Array.from(
+      new Set(
+        patch.deletedPhotoIds
+          .filter(
+            (id): id is string =>
+              typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id),
+          ),
+      ),
+    ).slice(-200);
+    out.deletedPhotoIds = validIds;
+  }
+
   return out;
 }
 
@@ -405,6 +418,12 @@ export function subscribeToSharedAppState(
           /^[a-f0-9]{64}$/.test(data.lockPinHash)
             ? data.lockPinHash
             : undefined,
+        deletedPhotoIds: Array.isArray(data.deletedPhotoIds)
+          ? data.deletedPhotoIds.filter(
+              (id): id is string =>
+                typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id),
+            )
+          : undefined,
         homeConfig: data.homeConfig as SharedAppStatePayload['homeConfig'],
         welcomeCelebrationConfig:
           data.welcomeCelebrationConfig as SharedAppStatePayload['welcomeCelebrationConfig'],

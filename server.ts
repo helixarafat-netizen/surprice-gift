@@ -589,6 +589,63 @@ function requireAdminAuth(req: Request, res: Response): boolean {
   return true;
 }
 
+const FIREBASE_OWNER_EMAIL = 'helixarafat@gmail.com';
+let cachedFirebaseApiKey: string | null = null;
+
+function getFirebaseApiKey(): string | null {
+  if (cachedFirebaseApiKey !== null) return cachedFirebaseApiKey || null;
+  try {
+    const cfgPath = path.join(ROOT_DIR, 'firebase-applet-config.json');
+    if (!fs.existsSync(cfgPath)) {
+      cachedFirebaseApiKey = '';
+      return null;
+    }
+    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as {
+      apiKey?: string;
+    };
+    cachedFirebaseApiKey =
+      typeof parsed?.apiKey === 'string' ? parsed.apiKey.trim() : '';
+    return cachedFirebaseApiKey || null;
+  } catch {
+    cachedFirebaseApiKey = '';
+    return null;
+  }
+}
+
+async function verifyFirebaseOwnerIdToken(idToken: string): Promise<boolean> {
+  if (!idToken || idToken.length < 40) return false;
+  const apiKey = getFirebaseApiKey();
+  if (!apiKey) return false;
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({idToken}),
+      },
+    );
+    if (!res.ok) return false;
+    const data = (await res.json()) as {
+      users?: Array<{email?: string; emailVerified?: boolean}>;
+    };
+    const user = data?.users?.[0];
+    return Boolean(
+      user?.emailVerified === true &&
+        typeof user.email === 'string' &&
+        user.email.toLowerCase() === FIREBASE_OWNER_EMAIL.toLowerCase(),
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function hasAuthorizedAdmin(req: Request): Promise<boolean> {
+  const token = getBearerToken(req);
+  if (isValidAdminToken(token)) return true;
+  return await verifyFirebaseOwnerIdToken(token);
+}
+
 function clampString(raw: unknown, maxLen: number, fallback: string): string {
   if (typeof raw !== 'string') return fallback;
   const trimmed = raw.trim();
@@ -2274,8 +2331,12 @@ async function startServer() {
     res.json({ok: true});
   });
 
-  app.delete('/api/photos/:id', (req: Request, res: Response) => {
-    if (!requireAdminAuth(req, res)) return;
+  app.delete('/api/photos/:id', async (req: Request, res: Response) => {
+    const authorized = await hasAuthorizedAdmin(req);
+    if (!authorized) {
+      res.status(401).json({ok: false, error: 'Admin login required.'});
+      return;
+    }
     const rawId = req.params.id;
     const id = Array.isArray(rawId) ? rawId[0] : rawId;
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) {

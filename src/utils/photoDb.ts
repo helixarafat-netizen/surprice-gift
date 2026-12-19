@@ -1,4 +1,13 @@
-import {getAdminAuthHeaders, getAdminToken} from './appSync';
+import {
+  getAdminAuthHeaders,
+  getAdminToken,
+  getDeletedPhotoIds,
+  markPhotoDeletedLocallyAndCloud,
+} from './appSync';
+import {
+  getCurrentFirebaseUser,
+  isFirebaseAdminUser,
+} from '../firebase/firestoreSync';
 
 export interface StoredPhoto {
   id: number;
@@ -633,9 +642,16 @@ export async function syncAndLoadPhotos(): Promise<GalleryPhotoItem[]> {
     }
   }
 
-  const localByUid = new Map<string, StoredPhoto>(
-    localRecords.map((r) => [deriveLegacyUid(r), r]),
-  );
+  const deletedIds = getDeletedPhotoIds();
+  const localByUid = new Map<string, StoredPhoto>();
+  for (const r of localRecords) {
+    const uid = deriveLegacyUid(r);
+    if (deletedIds.has(uid)) {
+      void removePhoto(r.id);
+      continue;
+    }
+    localByUid.set(uid, r);
+  }
 
   try {
     const res = await fetch('/api/photos', {cache: 'no-store'});
@@ -644,7 +660,9 @@ export async function syncAndLoadPhotos(): Promise<GalleryPhotoItem[]> {
         ok?: boolean;
         photos?: ServerPhotoItem[];
       };
-      const serverPhotos = Array.isArray(data.photos) ? data.photos : [];
+      const serverPhotos = (Array.isArray(data.photos) ? data.photos : []).filter(
+        (p) => !deletedIds.has(p.id),
+      );
       const serverByUid = new Map<string, ServerPhotoItem>(
         serverPhotos.map((p) => [p.id, p]),
       );
@@ -736,7 +754,9 @@ export async function syncAndLoadPhotos(): Promise<GalleryPhotoItem[]> {
       // Preserve any local-only records (including legacy photos) and back-sync them to server
       for (const lr of localRecords) {
         const uid = deriveLegacyUid(lr);
-        if (handledUids.has(uid) || serverByUid.has(uid)) continue;
+        if (deletedIds.has(uid) || handledUids.has(uid) || serverByUid.has(uid)) {
+          continue;
+        }
         const item = localRecordToGalleryItem(lr);
         if (!item) continue;
         items.push(item);
@@ -774,6 +794,7 @@ export async function syncAndLoadPhotos(): Promise<GalleryPhotoItem[]> {
   }
 
   return localRecords
+    .filter((rec) => !deletedIds.has(deriveLegacyUid(rec)))
     .map((rec) => localRecordToGalleryItem(rec))
     .filter((item): item is GalleryPhotoItem => Boolean(item))
     .sort((a, b) => a.created - b.created);
@@ -1131,14 +1152,33 @@ export async function deletePhotoRecord(
   if (localRec) {
     await removePhoto(localRec.id);
   }
+  await markPhotoDeletedLocallyAndCloud(uid);
+
+  let authHeaders: Record<string, string> = {};
   if (getAdminToken()) {
+    authHeaders = getAdminAuthHeaders();
+  } else {
+    const fbUser = getCurrentFirebaseUser();
+    if (isFirebaseAdminUser(fbUser) && fbUser) {
+      try {
+        const idToken = await fbUser.getIdToken();
+        if (idToken) {
+          authHeaders = {Authorization: `Bearer ${idToken}`};
+        }
+      } catch {
+        // Proceed with Firestore/local deletion even if ID token fails
+      }
+    }
+  }
+
+  if (Object.keys(authHeaders).length > 0) {
     try {
       await fetch(`/api/photos/${encodeURIComponent(uid)}`, {
         method: 'DELETE',
-        headers: getAdminAuthHeaders(),
+        headers: authHeaders,
       });
     } catch {
-      // Ignore offline error
+      // Ignore offline error; Firestore deletedPhotoIds still keeps it hidden everywhere
     }
   }
   notifyPhotosLibraryChanged();

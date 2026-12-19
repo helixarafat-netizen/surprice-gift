@@ -32,7 +32,61 @@ const LEGACY_LETTER_KEY = 'sweetheartLetter';
 const HANDLED_FORCE_REFRESH_KEY = 'sweetheartHandledForceRefresh_v1';
 const HANDLED_FORCE_LOCK_KEY = 'sweetheartHandledForceLock_v1';
 const REMOTE_PIN_HASH_KEY = 'sweetheartRemotePinHash_v1';
+const DELETED_PHOTO_IDS_KEY = 'sweetheartDeletedPhotoIds_v1';
 const PIN_HASH_REGEX = /^[a-f0-9]{64}$/;
+const SAFE_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+
+export function getDeletedPhotoIds(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(DELETED_PHOTO_IDS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(
+      parsed.filter(
+        (id): id is string => typeof id === 'string' && SAFE_ID_REGEX.test(id),
+      ),
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function saveDeletedPhotoIds(ids: Set<string>): string[] {
+  const list = Array.from(ids)
+    .filter((id) => SAFE_ID_REGEX.test(id))
+    .slice(-200);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(DELETED_PHOTO_IDS_KEY, JSON.stringify(list));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return list;
+}
+
+export async function markPhotoDeletedLocallyAndCloud(
+  uid: string,
+): Promise<void> {
+  if (!SAFE_ID_REGEX.test(uid)) return;
+  const ids = getDeletedPhotoIds();
+  ids.add(uid);
+  const list = saveDeletedPhotoIds(ids);
+  if (isFirebaseAdminUser(getCurrentFirebaseUser())) {
+    const cloudRes = await pushPatchToFirestore(
+      {deletedPhotoIds: list},
+      Math.max(0, lastKnownFirestoreVersion),
+    );
+    if (cloudRes.ok && typeof cloudRes.version === 'number') {
+      lastKnownFirestoreVersion = Math.max(
+        lastKnownFirestoreVersion,
+        cloudRes.version,
+      );
+    }
+  }
+}
 
 export interface LoveLetterSyncItem {
   id: string;
@@ -47,6 +101,7 @@ export interface SharedAppStatePayload {
   forceRefreshVersion?: number;
   forceLockVersion?: number;
   lockPinHash?: string;
+  deletedPhotoIds?: string[];
   homeConfig?: HomeScreenConfig;
   welcomeCelebrationConfig?: WelcomeCelebrationConfig;
   secretGiftConfig?: SecretGiftConfig;
@@ -62,6 +117,7 @@ export type SharedAppStatePatch = Partial<
     | 'forceRefreshVersion'
     | 'forceLockVersion'
     | 'lockPinHash'
+    | 'deletedPhotoIds'
     | 'homeConfig'
     | 'welcomeCelebrationConfig'
     | 'secretGiftConfig'
@@ -240,6 +296,20 @@ export async function applyRemoteSharedState(
   if (state.homeConfig) {
     saveHomeScreenConfig(state.homeConfig);
   }
+  let photosChanged = false;
+  if (Array.isArray(state.deletedPhotoIds)) {
+    const existingIds = getDeletedPhotoIds();
+    const prevSize = existingIds.size;
+    for (const id of state.deletedPhotoIds) {
+      if (typeof id === 'string' && SAFE_ID_REGEX.test(id)) {
+        existingIds.add(id);
+      }
+    }
+    if (existingIds.size !== prevSize) {
+      saveDeletedPhotoIds(existingIds);
+      photosChanged = true;
+    }
+  }
   if (
     typeof state.lockPinHash === 'string' &&
     PIN_HASH_REGEX.test(state.lockPinHash)
@@ -282,6 +352,9 @@ export async function applyRemoteSharedState(
   }
 
   if (typeof window !== 'undefined') {
+    if (photosChanged) {
+      window.dispatchEvent(new Event(PHOTO_LIBRARY_CHANGED_EVENT));
+    }
     window.dispatchEvent(
       new CustomEvent(APP_STATE_SYNCED_EVENT, {
         detail: {
