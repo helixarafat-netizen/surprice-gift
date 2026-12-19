@@ -92,7 +92,7 @@ export function LockScreen({onUnlock}: LockScreenProps) {
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
   return (
-    <div className="lock-page relative z-30 flex items-center justify-center px-3 py-5 pb-20 sm:px-6 sm:py-8 sm:pb-24">
+    <div className="relative z-30 flex w-full flex-1 items-center justify-center px-3 py-4 pb-8 sm:px-6 sm:py-6 sm:pb-10">
       <div className="animate-pop-in flex w-full max-w-[440px] flex-col items-center gap-4 rounded-[28px] border border-[#f5d5e1] bg-white/95 px-5 py-6 text-center shadow-[0_24px_65px_rgba(196,84,130,0.16)] transition-colors duration-200 hover:border-[#ebafc6] sm:gap-5 sm:rounded-[34px] sm:px-8 sm:py-8">
         {/* Top Greeting & Animated Bears */}
         <div className="flex w-full flex-col items-center">

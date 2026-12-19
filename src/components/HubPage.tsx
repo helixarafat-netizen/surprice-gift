@@ -75,9 +75,9 @@ export function HubPage({homeConfig, onBearHappy}: HubPageProps) {
     HAPPY_REACTIONS[(Math.max(1, tapCount) - 1) % HAPPY_REACTIONS.length];
 
   return (
-    <div className="animate-page-enter w-full">
+    <div className="animate-page-enter flex w-full flex-1 flex-col justify-center">
       {/* Editorial Hero Keepsake Banner with Stylish Romantic Typography */}
-      <section className="relative mt-2 rounded-[28px] border border-[#f2c4da] bg-gradient-to-br from-[#ffe0ee] via-[#fff5f9] to-[#f3e7ff] px-5 py-10 text-center shadow-[0_22px_56px_rgba(196,84,130,0.16)] backdrop-blur-sm transition-all duration-300 hover:border-[#eab1c7] hover:shadow-[0_28px_68px_rgba(196,84,130,0.22)] sm:rounded-[34px] sm:px-10 sm:py-14 lg:py-16">
+      <section className="relative mt-1 rounded-[28px] border border-[#f2c4da] bg-gradient-to-br from-[#ffe0ee] via-[#fff5f9] to-[#f3e7ff] px-5 py-7 text-center shadow-[0_22px_56px_rgba(196,84,130,0.16)] backdrop-blur-sm transition-all duration-300 hover:border-[#eab1c7] hover:shadow-[0_28px_68px_rgba(196,84,130,0.22)] sm:rounded-[34px] sm:px-10 sm:py-10 lg:py-12">
         <div
           className="pointer-events-none absolute inset-0 overflow-hidden rounded-[28px] sm:rounded-[34px]"
           aria-hidden="true"

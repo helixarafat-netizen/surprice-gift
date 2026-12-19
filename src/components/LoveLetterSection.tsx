@@ -201,7 +201,7 @@ export function LoveLetterSection({
   };
 
   return (
-    <section id="letterSection" className="mt-12">
+    <section id="letterSection" className="mt-4 sm:mt-6">
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-[11px] font-semibold tracking-[0.22em] text-[#b45b81] uppercase">

@@ -57,7 +57,7 @@ export function WelcomeCelebration({
 
   return (
     <div
-      className="animate-welcome-screen-enter welcome-page fixed inset-0 z-50 flex flex-col bg-gradient-to-br from-[#ffd6ea] via-[#fff4fa] to-[#ede2ff] px-3 pt-3 pb-3 text-center sm:px-6 sm:pt-5 sm:pb-5"
+      className="animate-welcome-screen-enter fixed inset-0 z-50 flex flex-col overflow-x-hidden overflow-y-auto bg-gradient-to-br from-[#ffd6ea] via-[#fff4fa] to-[#ede2ff] px-3 pt-3 pb-3 text-center sm:px-6 sm:pt-5 sm:pb-5"
       role="dialog"
       aria-modal="true"
       aria-label={config.heading}

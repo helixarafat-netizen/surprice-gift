@@ -14,7 +14,7 @@
 
   html {
     width: 100%;
-    min-height: 100svh;
+    min-height: 100dvh;
     font-family: var(--font-sans);
     color: #4a2535;
     background-color: #fff9fb;
@@ -25,7 +25,7 @@
   body {
     margin: 0;
     width: 100%;
-    min-height: 100svh;
+    min-height: 100dvh;
     box-sizing: border-box;
     overflow-x: hidden;
     background:
@@ -38,7 +38,7 @@
 
   #root {
     width: 100%;
-    min-height: 100svh;
+    min-height: 100dvh;
     box-sizing: border-box;
   }
 }

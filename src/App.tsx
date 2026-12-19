@@ -431,7 +431,13 @@ export default function App() {
           onBack={handleBackFromCelebration}
         />
       ) : (
-        <main className="relative mx-auto flex w-full max-w-[1140px] flex-1 flex-col px-3 pt-3 pb-20 sm:px-6 sm:pt-5 sm:pb-24">
+        <main
+          className={`relative mx-auto flex w-full max-w-[1140px] flex-1 flex-col px-3 pt-3 sm:px-6 sm:pt-5 ${
+            isLockedStage || isFingerStage
+              ? 'pb-6 sm:pb-8'
+              : 'pb-10 sm:pb-12'
+          }`}
+        >
           {/* Top Bar: Menu on Left, Centered App Name, Music Settings & Background Audio Toggle on Right */}
           <header className="relative z-40 mb-3 grid shrink-0 grid-cols-[auto_1fr_auto] items-center gap-2 border-b border-[#f3d4e0] pb-2.5 sm:mb-4 sm:gap-4 sm:pb-3.5">
             <div ref={menuRef} className="relative z-40 shrink-0">
@@ -684,7 +690,7 @@ export default function App() {
 
           {/* Unlocked Separate Pages (natural vertical scrolling enabled on .home-page) */}
           {stage === 'unlocked' ? (
-            <div ref={pageScrollRef} className="w-full flex-1">
+            <div ref={pageScrollRef} className="flex w-full flex-1 flex-col">
               {activePage !== 'welcome' ? (
                 <div className="mb-4 flex items-center justify-between gap-3">
                   <button
@@ -874,7 +880,7 @@ export default function App() {
 
               {/* Bottom Page Stepper */}
               {activePage !== 'welcome' ? (
-                <div className="mt-12 flex items-center justify-between gap-4 border-t border-[#f3d4e0] pt-6">
+                <div className="mt-6 flex items-center justify-between gap-4 border-t border-[#f3d4e0] pt-4">
                   {prevPage ? (
                     <button
                       type="button"
@@ -919,7 +925,7 @@ export default function App() {
             </div>
           ) : null}
 
-          <footer className="mt-10 shrink-0 border-t border-[#f3d4e0] pt-6 text-center text-sm text-[#9c657d]">
+          <footer className="mt-5 shrink-0 border-t border-[#f3d4e0] pt-4 text-center text-sm text-[#9c657d]">
             <p className="font-medium text-[#7e4a61]">
               Made with endless love 💗
             </p>

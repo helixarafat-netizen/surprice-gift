@@ -20,12 +20,12 @@ function createDefaultPage(pageNumber = 1): DiaryPage {
   return {
     id: `page-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     pageNumber,
-    title: pageNumber === 1 ? 'Our First Diary Page' : '',
+    title: pageNumber === 1 ? 'Our First Diary Page' : `Page ${pageNumber} Notes`,
     date: today,
     content:
       pageNumber === 1
         ? 'Dear Diary,\n\nToday is the start of our own little diary — with unlimited pages to fill with every laugh, secret, and memory together. 💗'
-        : '',
+        : 'A sweet new page waiting for our next memory together. 💗',
     updatedAt: Date.now(),
   };
 }

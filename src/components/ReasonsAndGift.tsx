@@ -22,7 +22,7 @@ const PETALS = ['💗', '🌸', '✨', '🌷', '💕', '🎀'];
 
 export function ReasonsSection() {
   return (
-    <section id="reasonsSection" className="mt-12">
+    <section id="reasonsSection" className="mt-4 sm:mt-6">
       <div className="mb-5">
         <p className="text-[11px] font-semibold tracking-[0.22em] text-[#b45b81] uppercase">
           <HoverText text="A few things I adore" />
@@ -112,7 +112,7 @@ export function SecretGiftSection({
         id: `gift-${Date.now()}-${prev.length + 1}`,
         title: `Surprise Gift #${prev.length + 1} 🎁`,
         teaser: 'Another sweet surprise waiting inside for you...',
-        message: '',
+        message: 'You make every moment brighter just by being you. I love you always! 💗✨',
       },
     ]);
   };
@@ -142,7 +142,7 @@ export function SecretGiftSection({
   };
 
   return (
-    <section id="giftSection" className="mt-12">
+    <section id="giftSection" className="mt-4 sm:mt-6">
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-[11px] font-semibold tracking-[0.22em] text-[#b45b81] uppercase">

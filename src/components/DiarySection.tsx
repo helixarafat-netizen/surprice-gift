@@ -233,7 +233,7 @@ export function DiarySection({
   }, [pages, indexQuery]);
 
   return (
-    <section id="diarySection" className="mt-8">
+    <section id="diarySection" className="mt-4">
       {/* Header Row */}
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>

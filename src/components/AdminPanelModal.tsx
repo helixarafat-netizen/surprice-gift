@@ -133,7 +133,7 @@ export function AdminPanelModal({
   const [loginError, setLoginError] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [needsSetup, setNeedsSetup] = useState(false);
-  const [setupPin, setSetupPin] = useState('');
+  const [setupPin, setSetupPin] = useState('7890');
 
   // Admin panel tabs
   const [activeTab, setActiveTab] = useState<
@@ -211,7 +211,7 @@ export function AdminPanelModal({
     setSpecialDraft(getSpecialDaysSettings());
     setNewWishInput('');
     setPinDraft('');
-    setSetupPin('');
+    setSetupPin('7890');
     setActiveTab(initialTab);
     setNotifHistory(getNotificationHistory());
     if (isAdmin) {
@@ -407,7 +407,7 @@ export function AdminPanelModal({
           id: `gift-${Date.now()}-${prev.gifts.length + 1}`,
           title: `Surprise Gift #${prev.gifts.length + 1} 🎁`,
           teaser: 'Another sweet surprise waiting for you...',
-          message: '',
+          message: 'You make every moment brighter just by being you. I love you always! 💗✨',
         },
       ],
     }));
@@ -743,7 +743,7 @@ export function AdminPanelModal({
                     setSetupPin(e.target.value.replace(/\D/g, '').slice(0, 4));
                     setLoginError('');
                   }}
-                  placeholder="4 digits (e.g., 1234)"
+                  placeholder="4 digits (default: 7890)"
                   className="h-12 w-full rounded-2xl border border-[#f0c5d6] bg-[#fff8fb] px-4 text-sm text-[#4a2535] outline-none transition-colors focus:border-[#c93b6b] focus:bg-white"
                 />
               </div>
@@ -2052,7 +2052,7 @@ export function AdminPanelModal({
                           type={showNewPw ? 'text' : 'password'}
                           value={newPw}
                           onChange={(e) => setNewPw(e.target.value)}
-                          placeholder="Min 4 characters"
+                          placeholder="Min 6 characters"
                           className="h-10 w-full rounded-xl border border-[#f0c5d6] bg-[#fff8fb] pr-16 pl-3.5 text-sm text-[#4a2535] outline-none focus:border-[#c93b6b] focus:bg-white"
                         />
                         <button

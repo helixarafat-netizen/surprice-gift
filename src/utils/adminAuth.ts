@@ -54,6 +54,20 @@ export const DEFAULT_SECRET_GIFT_CONFIG: SecretGiftConfig = {
       teaser: 'There is one more tiny message waiting for you...',
       message: DEFAULT_SECRET_GIFT_MESSAGE,
     },
+    {
+      id: 'gift-default-2',
+      title: 'A Sweet Promise 💍',
+      teaser: 'A tiny promise written just for your heart...',
+      message:
+        'No matter how busy or quiet the day gets, I promise to always listen, make you smile, and love you a little more every single day. 💞✨',
+    },
+    {
+      id: 'gift-default-3',
+      title: 'Always Yours 🌷',
+      teaser: 'Open this whenever you miss me a little...',
+      message:
+        'Whenever you miss me, just open this page and remember — you are my favorite thought, my happiest place, and my forever Lokki. 🧸💗',
+    },
   ],
 };
 

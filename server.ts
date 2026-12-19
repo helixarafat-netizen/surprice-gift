@@ -296,6 +296,16 @@ function timingSafeEqualHex(a: string, b: string): boolean {
   }
 }
 
+const DEFAULT_APP_PIN = '7890';
+
+function getEffectiveAppPin(): string {
+  const secrets = readAppSecrets();
+  if (secrets?.appPin) return secrets.appPin;
+  const envPin = (process.env.APP_PIN || '').trim();
+  if (/^\d{4}$/.test(envPin)) return envPin;
+  return DEFAULT_APP_PIN;
+}
+
 function readAppSecrets(): AppSecretsStore | null {
   ensureAudioDirs();
   if (fs.existsSync(APP_SECRETS_PATH)) {
@@ -321,10 +331,10 @@ function readAppSecrets(): AppSecretsStore | null {
 
   const envAdminPass = (process.env.ADMIN_PASSWORD || '').trim();
   const envPin = (process.env.APP_PIN || '').trim();
-  if (envAdminPass.length >= 6 && /^\d{4}$/.test(envPin)) {
+  if (envAdminPass.length >= 6) {
     const initialized: AppSecretsStore = {
       adminPassHash: hashAdminPassword(envAdminPass),
-      appPin: envPin,
+      appPin: /^\d{4}$/.test(envPin) ? envPin : DEFAULT_APP_PIN,
     };
     saveAppSecrets(initialized);
     return initialized;
@@ -341,8 +351,138 @@ function saveAppSecrets(secrets: AppSecretsStore): void {
   });
 }
 
+const DEFAULT_SECRET_GIFT_MSG =
+  'Anisha Phaki, you are my favourite person to make memories with. I hope this little corner makes you feel as special as you are. I love you, Lokki! 💗🌷✨';
+
+function buildDefaultAppState(): SharedAppState {
+  const gifts = [
+    {
+      id: 'gift-default-1',
+      title: 'Open Your Secret Gift 🎁',
+      teaser: 'There is one more tiny message waiting for you...',
+      message: DEFAULT_SECRET_GIFT_MSG,
+    },
+    {
+      id: 'gift-default-2',
+      title: 'A Sweet Promise 💍',
+      teaser: 'A tiny promise written just for your heart...',
+      message:
+        'No matter how busy or quiet the day gets, I promise to always listen, make you smile, and love you a little more every single day. 💞✨',
+    },
+    {
+      id: 'gift-default-3',
+      title: 'Always Yours 🌷',
+      teaser: 'Open this whenever you miss me a little...',
+      message:
+        'Whenever you miss me, just open this page and remember — you are my favorite thought, my happiest place, and my forever Lokki. 🧸💗',
+    },
+  ];
+
+  return {
+    version: 0,
+    updatedAt: Date.now(),
+    homeConfig: {
+      eyebrow: 'A special little place',
+      heading: 'WELLCOME ANISHA MADAM 💗',
+      subtitle:
+        'Every picture holds a memory, every little moment means the world. Welcome to our tiny corner of happiness.',
+    },
+    welcomeCelebrationConfig: {
+      eyebrow: 'Secret Unlocked · I Love You Lokki',
+      heading: 'WELLCOME ANISHA MADAM 💗',
+      subtitle:
+        'Every picture holds a memory, every little moment means the world. Welcome to our tiny corner of happiness.',
+      buttonLabel: 'Enter Our World 💗',
+    },
+    secretGiftConfig: {
+      title: gifts[0].title,
+      teaser: gifts[0].teaser,
+      message: gifts[0].message,
+      gifts,
+    },
+    questions: [
+      {
+        id: 0,
+        prompt: '1. Do you love me? 🥺',
+        yesLabel: 'Yes 💗',
+        noLabel: 'No 🙈',
+        yesReply: 'Yayy! Bubu & Dudu are dancing with joy! 💗✨',
+        noReply:
+          'Hmph! Wrong answer — Bubu & Dudu are mad now! 💢 Click Yes to cheer them up!',
+      },
+      {
+        id: 1,
+        prompt: '2. Do I make you smile? 😊',
+        yesLabel: 'Yes 🌸',
+        noLabel: 'No 😅',
+        yesReply: 'Hehe! Bubu & Dudu love seeing your cute smile! 😊💕',
+        noReply:
+          'Grrr! Wrong answer — Bubu & Dudu are pouting! 💢 Try the happy button!',
+      },
+      {
+        id: 2,
+        prompt: '3. Will you make more memories with me? 📸',
+        yesLabel: 'Of course! 💕',
+        noLabel: 'Not sure 🙊',
+        yesReply: 'Woohoo! Bubu & Dudu cannot wait for more memories! 📸💗',
+        noReply:
+          'Hey! Bubu & Dudu crossed their arms angrily! 💢 Say Of course!',
+      },
+      {
+        id: 3,
+        prompt: '4. Can I be your favourite notification? 💌',
+        yesLabel: 'Always! 🥰',
+        noLabel: 'Maybe later 😄',
+        yesReply: 'Aww! Bubu & Dudu are melting with happiness! 💌✨',
+        noReply:
+          'Bubu & Dudu are grumpy now! 💢 Tap Always to make them smile!',
+      },
+      {
+        id: 4,
+        prompt: '5. One more hug in our next meet? 🧸',
+        yesLabel: 'Yes please! 🤗',
+        noLabel: "Let's see 🙈",
+        yesReply: 'Sending a giant happy Bubu & Dudu hug! 🧸💞',
+        noReply: 'No hug?! Bubu & Dudu are super mad! 💢 Click Yes please!',
+      },
+    ],
+    specialDaysSettings: {
+      birthdayTitle: DEFAULT_SETTINGS.birthdayTitle,
+      birthdayMessage: DEFAULT_SETTINGS.birthdayMessage,
+      anniversaryTitle: DEFAULT_SETTINGS.anniversaryTitle,
+      anniversaryWishes: DEFAULT_WISHES,
+      notificationsEnabled: true,
+      notificationTime: '09:00',
+    },
+    loveLetters: [
+      {
+        id: 'letter-1',
+        title: 'A Little Love Letter',
+        body: 'My Sweetheart,\n\nYou make ordinary days feel special. Thank you for every smile, every little memory, and every moment we share. No matter how simple the day is, it becomes beautiful with you in it.\n\nThis little gift is just a reminder that you are loved, appreciated, and truly special. Here\'s to making many more lovely memories together. 💗',
+        signature: 'With lots of love, always ♡',
+      },
+    ],
+    diaryPages: [
+      {
+        id: 'page-default-1',
+        pageNumber: 1,
+        title: 'Our First Diary Page',
+        date: new Date().toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+        }),
+        content:
+          'Dear Diary,\n\nToday is the start of our own little diary — with unlimited pages to fill with every laugh, secret, and memory together. 💗',
+        updatedAt: Date.now(),
+      },
+    ],
+  };
+}
+
 function readAppState(): SharedAppState {
   ensureAudioDirs();
+  const defaults = buildDefaultAppState();
   if (fs.existsSync(APP_STATE_PATH)) {
     try {
       const parsed = JSON.parse(
@@ -351,23 +491,30 @@ function readAppState(): SharedAppState {
       return {
         version: typeof parsed.version === 'number' ? parsed.version : 0,
         updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
-        ...(parsed.homeConfig ? {homeConfig: parsed.homeConfig} : {}),
-        ...(parsed.welcomeCelebrationConfig
-          ? {welcomeCelebrationConfig: parsed.welcomeCelebrationConfig}
-          : {}),
-        ...(parsed.secretGiftConfig ? {secretGiftConfig: parsed.secretGiftConfig} : {}),
-        ...(Array.isArray(parsed.questions) ? {questions: parsed.questions} : {}),
-        ...(parsed.specialDaysSettings
-          ? {specialDaysSettings: parsed.specialDaysSettings}
-          : {}),
-        ...(Array.isArray(parsed.loveLetters) ? {loveLetters: parsed.loveLetters} : {}),
-        ...(Array.isArray(parsed.diaryPages) ? {diaryPages: parsed.diaryPages} : {}),
+        homeConfig: parsed.homeConfig || defaults.homeConfig,
+        welcomeCelebrationConfig:
+          parsed.welcomeCelebrationConfig || defaults.welcomeCelebrationConfig,
+        secretGiftConfig: parsed.secretGiftConfig || defaults.secretGiftConfig,
+        questions:
+          Array.isArray(parsed.questions) && parsed.questions.length > 0
+            ? parsed.questions
+            : defaults.questions,
+        specialDaysSettings:
+          parsed.specialDaysSettings || defaults.specialDaysSettings,
+        loveLetters:
+          Array.isArray(parsed.loveLetters) && parsed.loveLetters.length > 0
+            ? parsed.loveLetters
+            : defaults.loveLetters,
+        diaryPages:
+          Array.isArray(parsed.diaryPages) && parsed.diaryPages.length > 0
+            ? parsed.diaryPages
+            : defaults.diaryPages,
       };
     } catch {
-      // Fall back to empty state
+      // Fall back to default state
     }
   }
-  return {version: 0, updatedAt: Date.now()};
+  return defaults;
 }
 
 function saveAppState(state: SharedAppState): void {
@@ -550,6 +697,83 @@ function readPhotoLibrary(): PhotoLibraryStore {
     };
   } catch {
     return {photos: []};
+  }
+}
+
+const DEFAULT_SEED_PHOTOS: Array<{
+  id: string;
+  fileName: string;
+  title: string;
+  caption: string;
+}> = [
+  {
+    id: 'seed_bubu_dudu_happy',
+    fileName: 'bubu_dudu_happy_1797535593861.jpg',
+    title: 'Always Smiling Together',
+    caption: 'Every happy moment feels warmer with you, Anisha! 💗',
+  },
+  {
+    id: 'seed_bubu_dudu_neutral',
+    fileName: 'bubu_dudu_neutral_1797535594033.jpg',
+    title: 'Our Little World',
+    caption: 'Just you and me, peaceful and cozy forever. 🌸',
+  },
+  {
+    id: 'seed_bubu_plush_solo',
+    fileName: 'bubu_plush_solo_1797535594215.jpg',
+    title: 'Sweet Bubu Hugs',
+    caption: 'Sending the softest hugs and sweetest smiles your way. 🧸',
+  },
+  {
+    id: 'seed_dudu_plush_solo',
+    fileName: 'dudu_plush_solo_1797535594954.jpg',
+    title: 'Dudu Missing You',
+    caption: 'Counting every minute until our next warm hug. 💕',
+  },
+  {
+    id: 'seed_bubu_dudu_angry',
+    fileName: 'bubu_dudu_angry_1797535594723.jpg',
+    title: 'Cute Pouty Moments',
+    caption: 'Even when we pout, we always end up smiling again! 🙈💢',
+  },
+];
+
+function seedDefaultPhotosIfNeeded(): void {
+  ensureAudioDirs();
+  if (fs.existsSync(PHOTO_LIBRARY_PATH)) {
+    return;
+  }
+  const srcImagesDir = path.join(ROOT_DIR, 'src', 'assets', 'images');
+  if (!fs.existsSync(srcImagesDir)) {
+    return;
+  }
+  const seeded: StoredPhotoServerMeta[] = [];
+  const baseTs = Date.now() - DEFAULT_SEED_PHOTOS.length * 1000;
+  DEFAULT_SEED_PHOTOS.forEach((entry, idx) => {
+    const srcPath = path.join(srcImagesDir, entry.fileName);
+    if (!fs.existsSync(srcPath)) return;
+    const destPath = path.join(PHOTO_FILES_DIR, `${entry.id}.bin`);
+    try {
+      fs.copyFileSync(srcPath, destPath);
+      const stat = fs.statSync(destPath);
+      seeded.push({
+        id: entry.id,
+        title: entry.title,
+        caption: entry.caption,
+        imageMimeType: 'image/jpeg',
+        imageSize: stat.size,
+        hasMusic: false,
+        musicTitle: '',
+        musicMimeType: null,
+        musicSize: 0,
+        createdAt: baseTs + idx * 1000,
+      });
+    } catch {
+      // Skip unreadable seed file
+    }
+  });
+  if (seeded.length > 0) {
+    savePhotoLibrary({photos: seeded});
   }
 }
 
@@ -1141,7 +1365,8 @@ async function startServer() {
     }
     const password =
       typeof req.body?.password === 'string' ? req.body.password : '';
-    const pin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
+    const rawPin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
+    const pin = rawPin || getEffectiveAppPin();
     if (password.trim().length < 6) {
       res.status(400).json({
         ok: false,
@@ -1225,12 +1450,8 @@ async function startServer() {
       res.json({ok: false});
       return;
     }
-    const secrets = readAppSecrets();
-    if (!secrets) {
-      res.json({ok: false, needsSetup: true});
-      return;
-    }
-    const valid = timingSafeEqualHex(pin, secrets.appPin);
+    const expectedPin = getEffectiveAppPin();
+    const valid = timingSafeEqualHex(pin, expectedPin);
     if (!valid) {
       pinVerifyLimiter.recordHit(req);
       res.json({ok: false});
@@ -1242,8 +1463,7 @@ async function startServer() {
 
   app.get('/api/auth/pin', (req: Request, res: Response) => {
     if (!requireAdminAuth(req, res)) return;
-    const secrets = readAppSecrets();
-    res.json({ok: true, pin: secrets?.appPin || ''});
+    res.json({ok: true, pin: getEffectiveAppPin()});
   });
 
   app.post('/api/auth/pin', (req: Request, res: Response) => {
@@ -2373,19 +2593,55 @@ async function startServer() {
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.join(ROOT_DIR, 'dist');
     app.use(express.static(distPath));
-    app.get('/{*splat}', (_req: Request, res: Response) => {
+    app.get('*', (_req: Request, res: Response) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {
     const {createServer: createViteServer} = await import('vite');
     const vite = await createViteServer({
-      server: {middlewareMode: true},
+      plugins: [
+        {
+          name: 'disable-vite-client-ws',
+          enforce: 'post',
+          transform(code, id) {
+            if (id.includes('/vite/dist/client/client.mjs')) {
+              return {
+                code: code
+                  .replace(
+                    'transport.connect(createHMRHandler(handleMessage));',
+                    '/* Vite HMR WebSocket disabled in middlewareMode */',
+                  )
+                  .replace(
+                    'else throw new SendBeforeConnectError("send was called before connect");',
+                    'else return;',
+                  )
+                  .replace(
+                    'else throw new SendBeforeConnectError("invoke was called before connect");',
+                    'else return;',
+                  )
+                  .replace(
+                    'wsTransport.send(data);',
+                    '/* Vite HMR WebSocket send disabled in middlewareMode */',
+                  ),
+                map: null,
+              };
+            }
+            return null;
+          },
+        },
+      ],
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   }
 
   ensureAudioDirs();
+  seedDefaultPhotosIfNeeded();
   try {
     const cutoffMs = Date.now() - 60 * 60 * 1000;
     for (const entry of fs.readdirSync(TMP_CHUNKS_DIR)) {

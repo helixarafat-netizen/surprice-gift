@@ -127,7 +127,7 @@ export function MelodyPlayer({isAdmin, onOpenAdmin}: MelodyPlayerProps) {
         : 'Repeat Off';
 
   return (
-    <section id="melodySection" className="mt-6 space-y-6">
+    <section id="melodySection" className="mt-3 space-y-5 sm:mt-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-[11px] font-semibold tracking-[0.22em] text-[#b45b81] uppercase">

@@ -675,7 +675,7 @@ export function MemoriesGallery({
     photoIsPlaying;
 
   return (
-    <section id="memoriesSection" className="mt-6">
+    <section id="memoriesSection" className="mt-3 sm:mt-4">
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-[11px] font-semibold tracking-[0.22em] text-[#b45b81] uppercase">
